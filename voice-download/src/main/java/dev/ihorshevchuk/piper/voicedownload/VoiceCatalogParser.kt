@@ -3,8 +3,9 @@ package dev.ihorshevchuk.piper.voicedownload
 import org.json.JSONObject
 
 /**
- * Parses a HuggingFace piper-voices `voices.json` document into
- * [VoiceCatalogEntry]s.
+ * Parses a piper-voices `voices.json` document (this app's curated
+ * list, or the upstream HuggingFace one) into [VoiceCatalogEntry]s.
+ * Fields it does not know are ignored.
  *
  * Uses org.json (built into Android) rather than a serialization library so
  * the code survives R8/minification untouched. Malformed documents and
@@ -67,6 +68,11 @@ object VoiceCatalogParser {
         // No model file (e.g. a MODEL_CARD-only entry): not downloadable.
         val model = onnxPath ?: return null
 
+        // Files hosted outside the catalog's usual host name their full
+        // address here; every other path resolves against the files base.
+        val fileUrls = stringMap(obj, "file_urls")
+        fun urlFor(path: String): String = fileUrls[path] ?: (source.filesBaseUrl + path)
+
         // Catalog enrichment (licenses + INT8 variant), all optional:
         // entries written before it was added parse exactly as before.
         val trainingData = obj.optJSONObject("training_data")?.let { td ->
@@ -83,7 +89,7 @@ object VoiceCatalogParser {
                     ?: return@let null
                 VoiceVariant(
                     modelPath = path,
-                    modelUrl = source.filesBaseUrl + path,
+                    modelUrl = urlFor(path),
                     sizeBytes = variant.optLong("size_bytes", 0)
                 )
             }
@@ -98,7 +104,7 @@ object VoiceCatalogParser {
                     ?: return null
                 return VoiceSplitPart(
                     modelPath = path,
-                    modelUrl = source.filesBaseUrl + path,
+                    modelUrl = urlFor(path),
                     sizeBytes = partObj.optLong("size_bytes", 0),
                     md5Digest = partObj.optString("md5_digest")
                         .takeIf { it.isNotEmpty() }
@@ -122,8 +128,8 @@ object VoiceCatalogParser {
             countryEnglish = lang?.optString("country_english", "") ?: "",
             quality = obj.optString("quality", "medium").ifEmpty { "medium" },
             numSpeakers = obj.optInt("num_speakers", 1).coerceAtLeast(1),
-            onnxUrl = source.filesBaseUrl + model,
-            configUrl = configPath?.let { source.filesBaseUrl + it },
+            onnxUrl = urlFor(model),
+            configUrl = configPath?.let(::urlFor),
             onnxSizeBytes = onnxSize,
             onnxMd5 = onnxMd5,
             configSizeBytes = configSize,
@@ -132,7 +138,51 @@ object VoiceCatalogParser {
             modelLicense = obj.optString("model_license").takeIf { it.isNotEmpty() },
             trainingData = trainingData,
             int8Variant = int8Variant,
-            split = split
+            split = split,
+            // This app's additions to the catalog, all optional. A field
+            // of the wrong shape reads as absent, never as a broken entry.
+            friendlyName = string(obj, "display_name"),
+            packName = string(obj, "pack_name"),
+            speakers = speakerMap(obj),
+            speakerNames = stringMap(obj, "speaker_names"),
+            speakerDetails = stringMap(obj, "speaker_details"),
+            speakerLanguages = stringMap(obj, "speaker_languages"),
+            systemLanguage = string(obj, "system_language"),
+            languageGroup = string(obj, "language_group"),
+            recommended = obj.optBoolean("recommended", false),
+            fileUrls = fileUrls,
+            sampleUrlOverride = string(obj, "sample_url")
         )
+    }
+
+    /** A non-empty string field, or null (also when it is not a string). */
+    private fun string(obj: JSONObject, name: String): String? =
+        (obj.opt(name) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** An object field of string values; other values are skipped. */
+    private fun stringMap(obj: JSONObject, name: String): Map<String, String> {
+        val map = obj.optJSONObject(name) ?: return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        val keys = map.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = map.opt(key) as? String ?: continue
+            if (key.isNotEmpty() && value.isNotEmpty()) out[key] = value
+        }
+        return out
+    }
+
+    /** `speaker_id_map`: speaker key -> id, ordered by id. */
+    private fun speakerMap(obj: JSONObject): Map<String, Int> {
+        val map = obj.optJSONObject("speaker_id_map") ?: return emptyMap()
+        val speakers = ArrayList<Pair<String, Int>>()
+        val keys = map.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val id = (map.opt(key) as? Number)?.toInt() ?: continue
+            if (key.isNotEmpty() && id >= 0) speakers.add(key to id)
+        }
+        speakers.sortBy { it.second }
+        return speakers.toMap(LinkedHashMap())
     }
 }

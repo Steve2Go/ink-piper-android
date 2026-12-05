@@ -71,7 +71,7 @@ class VoiceLicensesActivity : Activity() {
         }
         for (entry in entries) {
             root.addView(TextView(this).apply {
-                text = entry.displayName
+                text = entry.baseTitle
                 textSize = 16f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(0, dp(12), 0, 0)

@@ -49,7 +49,11 @@ class TtsSettingsActivity : Activity() {
             text = getString(R.string.tts_settings_manage_voices)
             contentDescription = getString(R.string.tts_settings_manage_voices)
             setOnClickListener {
-                startActivity(Intent(VoiceListContract.ACTION_MANAGE_VOICES))
+                // Kept inside this app: the original Piper app answers the
+                // same action when both are installed.
+                startActivity(
+                    Intent(VoiceListContract.ACTION_MANAGE_VOICES).setPackage(packageName)
+                )
             }
         }
 

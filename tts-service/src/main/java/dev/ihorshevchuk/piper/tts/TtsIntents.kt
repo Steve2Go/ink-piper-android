@@ -31,7 +31,7 @@ class CheckVoiceData : Activity() {
 
         val voicesDir = File(filesDir, "voices")
         val voices = try {
-            FileVoiceStore(voicesDir).listVoices()
+            FileVoiceStore(voicesDir).listSystemVoices()
         } catch (_: Exception) {
             emptyList()
         }
@@ -39,7 +39,7 @@ class CheckVoiceData : Activity() {
         val available = ArrayList(voices.map { v ->
             val c = v.locale.country
             if (c.isNotEmpty()) "${v.locale.language}_$c" else v.locale.language
-        })
+        }.distinct())
         result.putStringArrayListExtra(TextToSpeech.Engine.EXTRA_AVAILABLE_VOICES, available)
         setResult(TextToSpeech.Engine.CHECK_VOICE_DATA_PASS, result)
         finish()

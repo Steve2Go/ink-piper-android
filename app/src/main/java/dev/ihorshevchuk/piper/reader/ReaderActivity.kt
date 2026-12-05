@@ -70,7 +70,7 @@ class ReaderActivity : ComponentActivity() {
         val voicesDir = File(filesDir, FileVoiceStore.VOICES_DIR_NAME).apply { mkdirs() }
         voices = FileVoiceStore(voicesDir).listVoices()
         val prefs = VoicePrefs(this)
-        selectedVoice = prefs.activeVoiceName?.let { name -> voices.find { it.name == name } }
+        selectedVoice = prefs.activeModelName?.let { name -> voices.find { it.name == name } }
             ?: voices.firstOrNull()
 
         val pad = dp(16)

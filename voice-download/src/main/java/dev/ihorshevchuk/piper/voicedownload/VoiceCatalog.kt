@@ -16,7 +16,7 @@ class VoiceCatalog(
     private val source: VoiceCatalogSource = VoiceCatalogSource.DEFAULT,
     private val cacheFile: File,
     private val fetcher: UrlFetcher = HttpUrlFetcher(),
-    private val maxAgeMs: Long = 24 * 60 * 60 * 1000L,
+    private val maxAgeMs: Long = DEFAULT_MAX_AGE_MS,
     private val clock: () -> Long = System::currentTimeMillis
 ) {
 
@@ -38,6 +38,15 @@ class VoiceCatalog(
         } catch (e: Exception) {
             cached ?: throw IOException("failed to parse voice catalog", e)
         }
+    }
+
+    companion object {
+        /**
+         * How long a cached list is used without asking again. Short:
+         * the list is small, and a voice that was renamed or added
+         * should show the next time a list screen comes to the front.
+         */
+        const val DEFAULT_MAX_AGE_MS = 5 * 60 * 1000L
     }
 
     private fun readCache(): List<VoiceCatalogEntry>? {

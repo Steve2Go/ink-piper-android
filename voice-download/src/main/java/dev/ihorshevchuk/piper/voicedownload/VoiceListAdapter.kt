@@ -21,6 +21,8 @@ data class VoiceRow(
     val isActive: Boolean,
     /** Size shown on the row: the entry's size under the current Voice format. */
     val displaySizeBytes: Long = entry.totalSizeBytes,
+    /** The voices inside a pack, as lines under the title (empty otherwise). */
+    val speakerLines: List<String> = emptyList(),
     val downloadState: RowDownloadState = RowDownloadState.IDLE,
     val progressPercent: Int = 0,
     val errorMessage: String? = null,
@@ -102,6 +104,7 @@ class VoiceListAdapter(
 
         private val title: TextView
         private val activeBadge: TextView
+        private val speakers: TextView
         private val subtitle: TextView
         private val licenseLine: TextView
         private val actions: LinearLayout
@@ -125,6 +128,15 @@ class VoiceListAdapter(
             titleRow.addView(title)
             titleRow.addView(activeBadge)
 
+            // A pack installs several system voices: name them,
+            // indented under the pack, so the user knows what will
+            // appear in the system voice list.
+            speakers = TextView(context).apply {
+                textSize = 13f
+                alpha = 0.7f
+                setPadding(dp(16), dp(2), 0, dp(2))
+                visibility = View.GONE
+            }
             subtitle = TextView(context).apply { textSize = 14f }
             licenseLine = TextView(context).apply {
                 textSize = 12f
@@ -135,6 +147,7 @@ class VoiceListAdapter(
             }
 
             addView(titleRow)
+            addView(speakers)
             addView(subtitle)
             addView(licenseLine)
             addView(actions)
@@ -152,7 +165,13 @@ class VoiceListAdapter(
             onRowClick: (VoiceCatalogEntry) -> Unit
         ) {
             val e = rowData.entry
-            title.text = e.displayName
+            title.text = e.title
+            if (rowData.speakerLines.isEmpty()) {
+                speakers.visibility = View.GONE
+            } else {
+                speakers.text = rowData.speakerLines.joinToString("\n")
+                speakers.visibility = View.VISIBLE
+            }
             subtitle.text = context.getString(
                 R.string.voice_row_subtitle,
                 e.languageEnglish.ifEmpty { e.languageCode },
@@ -185,17 +204,17 @@ class VoiceListAdapter(
                 rowData.isInstalled -> {
                     actions.addView(actionButton(
                         R.string.voice_action_preview,
-                        context.getString(R.string.voice_cd_preview, e.displayName)
+                        context.getString(R.string.voice_cd_preview, e.baseTitle)
                     ) { onPreview(e) })
                     if (!rowData.isActive) {
                         actions.addView(actionButton(
                             R.string.voice_action_set_active,
-                            context.getString(R.string.voice_cd_set_active, e.displayName)
+                            context.getString(R.string.voice_cd_set_active, e.baseTitle)
                         ) { onSetActive(e) })
                     }
                     actions.addView(actionButton(
                         R.string.voice_action_delete,
-                        context.getString(R.string.voice_cd_delete, e.displayName)
+                        context.getString(R.string.voice_cd_delete, e.baseTitle)
                     ) { onDelete(e) })
                 }
                 rowData.downloadState == RowDownloadState.DOWNLOADING -> {
@@ -211,7 +230,7 @@ class VoiceListAdapter(
                             R.string.cancel_download
                         ) + ": " + context.getString(
                             R.string.voice_cd_downloading,
-                            e.displayName, rowData.progressPercent
+                            e.baseTitle, rowData.progressPercent
                         )
                         isClickable = true
                         isFocusable = true
@@ -231,13 +250,13 @@ class VoiceListAdapter(
                     actions.addView(pct)
                     actions.addView(actionButton(
                         R.string.voice_action_cancel,
-                        context.getString(R.string.voice_cd_cancel, e.displayName)
+                        context.getString(R.string.voice_cd_cancel, e.baseTitle)
                     ) { onCancel(e) })
                 }
                 rowData.downloadState == RowDownloadState.FAILED -> {
                     actions.addView(actionButton(
                         R.string.voice_action_retry,
-                        context.getString(R.string.voice_cd_retry, e.displayName)
+                        context.getString(R.string.voice_cd_retry, e.baseTitle)
                     ) { onRetry(e) })
                     val err = TextView(context).apply {
                         text = rowData.errorMessage
@@ -249,7 +268,7 @@ class VoiceListAdapter(
                 else -> {
                     actions.addView(actionButton(
                         R.string.voice_action_download,
-                        context.getString(R.string.voice_cd_download, e.displayName)
+                        context.getString(R.string.voice_cd_download, e.baseTitle)
                     ) { onDownload(e) })
                     // Listen before installing (play button): streams
                     // the hosted sample; while it loads
@@ -257,12 +276,12 @@ class VoiceListAdapter(
                     if (rowData.sampleState == RowSampleState.IDLE) {
                         actions.addView(actionButton(
                             R.string.voice_action_play_sample,
-                            context.getString(R.string.voice_cd_play_sample, e.displayName)
+                            context.getString(R.string.voice_cd_play_sample, e.baseTitle)
                         ) { onSampleClick(e) })
                     } else {
                         actions.addView(actionButton(
                             R.string.voice_action_stop_sample,
-                            context.getString(R.string.voice_cd_stop_sample, e.displayName)
+                            context.getString(R.string.voice_cd_stop_sample, e.baseTitle)
                         ) { onSampleClick(e) })
                     }
                 }

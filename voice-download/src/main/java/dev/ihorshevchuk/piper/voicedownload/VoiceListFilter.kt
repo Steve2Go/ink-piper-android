@@ -8,8 +8,9 @@ enum class VoiceFilterMode { ALL, INSTALLED, AVAILABLE }
 /**
  * Pure filter + search over catalog entries.
  *
- * Matching is case- and diacritic-insensitive, over the display name, both
- * language names, country, language code/family and key.
+ * Matching is case- and diacritic-insensitive, over the name and title,
+ * both language names, country, language code/family, key, and the
+ * names of the voices inside a pack.
  *
  * Japanese voices are excluded from browsing and search (the `ja`
  * family is hidden there); they are NOT removed from the catalog, so an
@@ -38,7 +39,9 @@ object VoiceListFilter {
     /**
      * Flat search across all languages for the unified main screen:
      * Japanese excluded, results
-     * sorted by language (English name) then voice name.
+     * sorted by language (English name) then voice name. It runs over
+     * the catalog, not the groups, so a pack listed under several
+     * languages appears once.
      */
     fun search(entries: List<VoiceCatalogEntry>, query: String): List<VoiceCatalogEntry> {
         val q = fold(query.trim())
@@ -50,31 +53,27 @@ object VoiceListFilter {
     }
 
     /**
-     * Catalog languages visible for browsing: canonical codes, Japanese
-     * excluded, sorted by English language name.
+     * Catalog groups visible for browsing (see [VoiceGroups]): language
+     * codes and named groups, Japanese excluded, sorted by shown name.
      */
-    fun browsableLanguageCodes(entries: List<VoiceCatalogEntry>): List<String> {
-        val byCode = LinkedHashMap<String, VoiceCatalogEntry>()
-        for (entry in entries) {
-            val code = entry.canonicalLanguageCode
-            if (LanguageCodes.isJapanese(code)) continue
-            byCode.putIfAbsent(code, entry)
-        }
-        return byCode.entries
-            .sortedWith(compareBy({ it.value.languageEnglish }, { it.key }))
-            .map { it.key }
-    }
+    fun browsableLanguageCodes(entries: List<VoiceCatalogEntry>): List<String> =
+        VoiceGroups.browsable(entries)
 
-    /** Voices of one canonical language, in catalog order (name-sorted, as parsed). */
+    /**
+     * Voices listed under one group - a canonical language code or a
+     * named group - recommended first, then by name and quality.
+     */
     fun voicesForLanguage(
         entries: List<VoiceCatalogEntry>,
         canonicalCode: String
     ): List<VoiceCatalogEntry> =
-        entries.filter { it.canonicalLanguageCode == canonicalCode }
+        VoiceGroups.voicesIn(entries, canonicalCode)
 
     private fun matches(entry: VoiceCatalogEntry, foldedQuery: String): Boolean {
         val candidates = listOf(
             entry.displayName,
+            entry.baseTitle,
+            entry.packName.orEmpty(),
             entry.languageEnglish,
             entry.languageNative,
             entry.countryEnglish,
@@ -83,7 +82,8 @@ object VoiceListFilter {
             LanguageCodes.family(entry.languageCode),
             entry.key
         )
-        return candidates.any { fold(it).contains(foldedQuery) }
+        return candidates.any { fold(it).contains(foldedQuery) } ||
+            entry.speakerKeys.any { fold(entry.speakerLabel(it)).contains(foldedQuery) }
     }
 
     /** Lowercases and strips diacritics: "Żary" and "zary" fold together. */

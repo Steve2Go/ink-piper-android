@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Piper</string>
+    <string name="app_name">Ink: More Voices</string>
 
     <!-- Main screen (unified list) -->
     <string name="installed_voices">Installed Voices</string>
@@ -78,11 +78,13 @@
     <string name="help_title">Help</string>
     <string name="help_line_1">Install a voice to start using the app: tap a language under All Languages, then tap the download button next to a voice.</string>
     <string name="help_line_2">Go to Settings → System → Languages &amp; input → Text-to-speech output.</string>
-    <string name="help_line_3">Select Piper as your preferred TTS engine.</string>
+    <string name="help_line_3">Select Ink: More Voices as your preferred TTS engine.</string>
     <string name="help_line_4">Use Search if the voice does not appear in the list.</string>
     <string name="help_line_5">Custom voices can be installed in Settings using Import Model from Files by selecting a .onnx model and its .json configuration.</string>
     <string name="help_line_6">To save space, set Voice format to Compact in Settings: new voice downloads will be smaller and use less memory.</string>
     <string name="help_line_7">Use Search at the top of the main screen to find a voice by name or language. Tap the progress ring to cancel a download in progress.</string>
+    <!-- Credit to the original project; shown on Help and in Settings. -->
+    <string name="about_fork">Forked from Piper App (https://github.com/piper-tts-apps/piper-app-android) for easier voice discovery by new users.</string>
     <string name="open_tts_settings">Open TTS Settings</string>
     <string name="tts_settings_unavailable">System TTS settings are not available on this device.</string>
 
@@ -93,12 +95,11 @@
     <string name="license_espeak_title">eSpeak-NG</string>
     <string name="license_espeak_description">eSpeak NG is a lightweight open-source text-to-speech engine supporting over 100 languages and accents.</string>
     <string name="license_app_title">Piper App for Android</string>
-    <string name="license_app_description">Piper App for Android, developed by Ihor Shevchuk, is licensed under GPL-3.0.</string>
-    <string name="tts_engine_status">Piper TTS Status</string>
-    <string name="tts_status_active">Piper is the system TTS engine.</string>
-    <string name="tts_status_inactive">Piper is not the system TTS engine.</string>
+    <string name="license_app_description">Ink: More Voices is a fork of Piper App for Android, developed by Ihor Shevchuk. Both are licensed under GPL-3.0.</string>
+    <string name="tts_engine_status">TTS Engine Status</string>
+    <string name="tts_status_active">Ink: More Voices is the system TTS engine.</string>
+    <string name="tts_status_inactive">Ink: More Voices is not the system TTS engine.</string>
     <string name="app_version">App Version</string>
-    <string name="share_feedback">Share Feedback</string>
     <string name="open_in_browser">Open %1$s in browser</string>
 
     <!-- Reader -->

@@ -2,6 +2,7 @@ package dev.ihorshevchuk.piper.tts
 
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A Piper voice available to the TTS service: `<name>.onnx` plus its
@@ -18,7 +19,21 @@ data class VoiceInfo(
     val locale: Locale,
     val modelFile: File,
     val configFile: File?,
-    val splitOnly: Boolean = false
+    val splitOnly: Boolean = false,
+    /**
+     * Set on a system voice that is one speaker of a pack (see
+     * [SystemVoices]): the speaker's key and id in the model config.
+     * Null on a model's own entry - synthesis then uses the model's
+     * default speaker.
+     */
+    val speakerKey: String? = null,
+    val speakerId: Int? = null,
+    /**
+     * The installed model this voice speaks with: [name] itself, or for
+     * a pack speaker ("en_GB-vctk-medium#p264") the name before the
+     * separator. Voices sharing a [modelName] share one loaded model.
+     */
+    val modelName: String = name
 )
 
 /**
@@ -35,6 +50,17 @@ interface VoiceStore {
 
     /** Voice with exactly [name], or null. */
     fun findVoice(name: String): VoiceInfo?
+
+    /**
+     * The voices the system sees: like [listVoices], but with each pack
+     * replaced by one voice per speaker, and every voice under the
+     * locale the catalog registers it with (see [SystemVoices]).
+     */
+    fun listSystemVoices(): List<VoiceInfo> = listVoices()
+
+    /** The system voice a client means by [name] (see [SystemVoices.find]). */
+    fun findSystemVoice(name: String): VoiceInfo? =
+        SystemVoices.find(listSystemVoices(), name)
 }
 
 /**
@@ -83,6 +109,43 @@ class FileVoiceStore(private val voicesDir: File) : VoiceStore {
 
     override fun findVoice(name: String): VoiceInfo? =
         listVoices().find { it.name == name }
+
+    override fun listSystemVoices(): List<VoiceInfo> =
+        listVoices().flatMap { model ->
+            val extras = extrasFor(model)
+            SystemVoices.expand(model, extras.speakers, extras.labels)
+        }
+
+    /**
+     * A model's speaker map and catalog sidecar. Both are small JSON
+     * files read on every voice listing, so they are kept until the
+     * file on disk changes.
+     */
+    private class Extras(
+        val stamp: String,
+        val speakers: Map<String, Int>,
+        val labels: VoiceLabels?
+    )
+
+    private val extrasCache = ConcurrentHashMap<String, Extras>()
+
+    private fun extrasFor(model: VoiceInfo): Extras {
+        val labelsFile = File(voicesDir, VoiceLabels.fileName(model.name))
+        val stamp = stampOf(model.configFile) + "|" + stampOf(labelsFile)
+        extrasCache[model.name]?.let { if (it.stamp == stamp) return it }
+        val speakers = try {
+            model.configFile?.takeIf { it.isFile }
+                ?.let { SystemVoices.speakersFromConfig(it.readText()) }
+        } catch (_: Exception) {
+            null
+        } ?: emptyMap()
+        val extras = Extras(stamp, speakers, VoiceLabels.read(voicesDir, model.name))
+        extrasCache[model.name] = extras
+        return extras
+    }
+
+    private fun stampOf(file: File?): String =
+        if (file != null && file.isFile) "${file.lastModified()}:${file.length()}" else "-"
 
     companion object {
         /**

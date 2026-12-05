@@ -4,6 +4,13 @@
     <!-- Needed by VoiceCatalog / VoiceDownloadManager. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- InkReader, the reading app these voices are installed for: the
+         voice screens show a button back to it when it is installed
+         (see InkReaderApp). -->
+    <queries>
+        <package android:name="org.inkreader.app" />
+    </queries>
+
     <application>
         <!-- Voice browser / download manager, launched from the engine
              settings via VoiceListContract.ACTION_MANAGE_VOICES. -->

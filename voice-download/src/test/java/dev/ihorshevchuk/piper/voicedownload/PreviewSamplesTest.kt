@@ -51,10 +51,10 @@ class PreviewSamplesTest {
     }
 
     @Test
-    fun `default source serves the quantized catalog`() {
-        assertTrue(
+    fun `default source is the curated list over the quantized model files`() {
+        assertEquals(
+            "https://raw.githubusercontent.com/Steve2Go/ink-piper/main/voices.json",
             VoiceCatalogSource.DEFAULT.catalogUrl
-                .contains("IhorShevchuk/piper1-voices-fp16-quantized")
         )
         assertTrue(
             VoiceCatalogSource.DEFAULT.filesBaseUrl

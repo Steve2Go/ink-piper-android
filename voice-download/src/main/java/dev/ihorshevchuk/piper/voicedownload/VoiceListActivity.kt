@@ -5,12 +5,14 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -26,13 +28,13 @@ import dev.ihorshevchuk.piper.tts.FileVoiceStore
 import dev.ihorshevchuk.piper.tts.VoiceListContract
 import dev.ihorshevchuk.piper.tts.VoicePrefs
 import java.io.File
-import java.util.Locale
 
 /**
  * Voice list screen, in two modes:
  *
  * - Language mode (launched with [EXTRA_LANGUAGE_CODE] from the unified
- *   main screen): the voices of ONE canonical language - the
+ *   main screen): the voices of ONE group - a canonical language, or a
+ *   named group such as "English, various" (see [VoiceGroups]) - the
  *   "not fully tested" warning ABOVE the voices and the "large files"
  *   warning BELOW, "No voices
  *   available" when the language has none. The same screen serves the
@@ -57,6 +59,18 @@ import java.util.Locale
  * "Downloading <voice>, <n> percent" on focus; terminal states (done,
  * failed, deleted, active changed, preview errors) are announced.
  *
+ * A pack's row names the voices inside it, the current language's
+ * first. An "InkReader" button beside the title returns to that app
+ * when it is installed.
+ *
+ * Links: the main screen opens this list for an `inkvoices://open`
+ * link ([VoiceLinks]) with [EXTRA_VOICE_KEY] and, optionally,
+ * [EXTRA_CALLBACK] and [EXTRA_LINK_LANGUAGE]. Once the catalog has
+ * loaded the list scrolls to that voice and starts its download unless
+ * it is installed; the callback link is opened when the voice is
+ * installed (straight away if it already was), never after a failed
+ * or cancelled download.
+ *
  * Plain Views, no Compose - matching the rest of the app.
  */
 class VoiceListActivity : Activity() {
@@ -74,8 +88,17 @@ class VoiceListActivity : Activity() {
     private lateinit var voicesDir: File
     private val player = PiperPlayer()
 
-    /** Canonical language code in language mode; null in browse mode. */
+    /** The group shown in language mode (see [VoiceGroups]); null in browse mode. */
     private var languageCode: String? = null
+    private lateinit var titleView: TextView
+
+    /** The voice a link asked for, until the catalog has loaded. */
+    private var linkVoiceKey: String? = null
+    /** The `L` value of that link: picks the pack voice a callback reports. */
+    private var linkLanguage: String? = null
+    /** The link to open once [PendingCallback.voiceKey] is installed. */
+    private var pendingCallback: PendingCallback? = null
+    private var catalogLoading = false
     private var allEntries: List<VoiceCatalogEntry> = emptyList()
     private var installedKeys: Set<String> = emptySet()
     private var filterMode: VoiceFilterMode = VoiceFilterMode.ALL
@@ -96,7 +119,17 @@ class VoiceListActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         languageCode = intent.getStringExtra(EXTRA_LANGUAGE_CODE)
-            ?.let { LanguageCodes.canonical(it) }
+            ?.let { VoiceGroups.normalize(it) }
+        // A link is acted on once: not again when the screen is rebuilt.
+        if (savedInstanceState == null) {
+            linkVoiceKey = intent.getStringExtra(EXTRA_VOICE_KEY)
+            linkLanguage = intent.getStringExtra(EXTRA_LINK_LANGUAGE)
+            val callback = VoiceLinks.safeCallback(intent.getStringExtra(EXTRA_CALLBACK))
+            val key = linkVoiceKey
+            if (key != null && callback != null) {
+                pendingCallback = PendingCallback(key, callback, linkLanguage)
+            }
+        }
 
         voicesDir = File(filesDir, FileVoiceStore.VOICES_DIR_NAME).apply { mkdirs() }
         prefs = VoicePrefs(this)
@@ -115,6 +148,9 @@ class VoiceListActivity : Activity() {
         if (::adapter.isInitialized && allEntries.isNotEmpty()) {
             installedKeys = manager.installedKeys()
             applyFilter()
+            // The voice list is re-read when the screen comes back to
+            // the front (the catalog keeps its copy for a few minutes).
+            loadCatalog(forceRefresh = false, quiet = true)
         }
     }
 
@@ -136,11 +172,29 @@ class VoiceListActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = languageCode?.let { languageTitle(it) }
+            text = languageCode?.let { VoiceGroups.displayName(it) }
                 ?: getString(R.string.voice_list_title)
             textSize = 20f
+            layoutParams = LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+            )
         }
+        titleView = title
         this.title = title.text
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(title)
+        }
+        // Back to InkReader, the app these voices are installed for.
+        if (InkReaderApp.launchIntent(this) != null) {
+            header.addView(Button(this).apply {
+                text = InkReaderApp.NAME
+                contentDescription = InkReaderApp.NAME
+                isAllCaps = false
+                setOnClickListener { InkReaderApp.open(this@VoiceListActivity) }
+            })
+        }
         statusView = TextView(this).apply {
             textSize = 14f
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -174,7 +228,7 @@ class VoiceListActivity : Activity() {
             visibility = View.GONE
         }
 
-        root.addView(title)
+        root.addView(header)
         root.addView(statusView)
         if (languageCode == null) {
             root.addView(filterRow())
@@ -233,32 +287,43 @@ class VoiceListActivity : Activity() {
             text = getString(textRes)
         }
 
-    private fun languageTitle(code: String): String {
-        val family = LanguageCodes.family(code)
-        val region = code.substringAfter('_', "")
-        val locale = if (region.isNotEmpty()) Locale(family, region) else Locale(family)
-        return locale.getDisplayName(Locale.getDefault()).ifEmpty { code }
-    }
-
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     // ------------------------------------------------------------------
     // Catalog + filtering
     // ------------------------------------------------------------------
 
-    private fun loadCatalog(forceRefresh: Boolean) {
-        statusView.text = getString(R.string.voice_list_loading_catalog)
+    /**
+     * Loads the catalog off the main thread. [quiet] is the re-read on
+     * return to the screen: no status line, and a failure keeps the
+     * list already shown.
+     */
+    private fun loadCatalog(forceRefresh: Boolean, quiet: Boolean = false) {
+        if (catalogLoading) return
+        catalogLoading = true
+        if (!quiet) statusView.text = getString(R.string.voice_list_loading_catalog)
         Thread {
             try {
                 val entries = manager.fetchCatalog(forceRefresh)
                 runOnUiThread {
+                    catalogLoading = false
+                    if (isDestroyed) return@runOnUiThread
                     allEntries = entries
                     installedKeys = manager.installedKeys()
+                    languageCode?.let { code ->
+                        val name = VoiceGroups.displayName(code, entries)
+                        titleView.text = name
+                        title = name
+                    }
+                    followRunningDownloads()
                     applyFilter()
+                    openLinkedVoice()
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "catalog load failed", e)
                 runOnUiThread {
+                    catalogLoading = false
+                    if (quiet || isDestroyed) return@runOnUiThread
                     val msg = getString(
                         R.string.voice_list_catalog_error, e.message ?: "?"
                     )
@@ -269,14 +334,94 @@ class VoiceListActivity : Activity() {
         }.apply { isDaemon = true; start() }
     }
 
-    private fun applyFilter() {
+    /**
+     * Picks up downloads that were started before this screen was
+     * opened (it was left and reopened, or a link opened it again):
+     * their rows show progress here, and they are not started twice.
+     */
+    private fun followRunningDownloads() {
+        for (entry in allEntries) {
+            if (rowState[entry.key]?.state == RowDownloadState.DOWNLOADING) continue
+            if (manager.isDownloading(entry.key) && manager.attach(entry.key, downloadListener)) {
+                rowState[entry.key] = RowOverlay(RowDownloadState.DOWNLOADING, 0, null)
+            }
+        }
+    }
+
+    /** The rows currently shown, in order. */
+    private fun visibleEntries(): List<VoiceCatalogEntry> {
         val code = languageCode
-        val filtered = if (code != null) {
+        return if (code != null) {
             VoiceListFilter.voicesForLanguage(allEntries, code)
         } else {
             VoiceListFilter.filter(allEntries, installedKeys, filterMode, query)
         }
-        val active = prefs.activeVoiceName
+    }
+
+    // ------------------------------------------------------------------
+    // Links (inkvoices://open?voice=...&callback=...)
+    // ------------------------------------------------------------------
+
+    /**
+     * Acts on the voice a link asked for, once, when the catalog is
+     * there: scrolls to it, and downloads it unless it is installed.
+     * An unknown key is ignored.
+     */
+    private fun openLinkedVoice() {
+        val key = linkVoiceKey ?: return
+        linkVoiceKey = null
+        val entry = allEntries.firstOrNull { it.key == key }
+        if (entry == null) {
+            pendingCallback = null
+            return
+        }
+        val index = visibleEntries().indexOfFirst { it.key == key }
+        if (index >= 0) {
+            (recycler.layoutManager as? LinearLayoutManager)
+                ?.scrollToPositionWithOffset(index, 0)
+        }
+        if (manager.isInstalled(entry)) {
+            returnToCaller(entry)
+        } else if (!manager.isDownloading(entry.key)) {
+            startDownload(entry)
+        }
+        // Already downloading: followRunningDownloads() took it over,
+        // and its completion returns to the caller.
+    }
+
+    /**
+     * Opens the calling app's callback link for [entry], now installed,
+     * with `voice=<catalog key>` and `id=<system voice name>` added.
+     * Does nothing when no callback is waiting for this voice.
+     */
+    private fun returnToCaller(entry: VoiceCatalogEntry) {
+        val callback = pendingCallback?.takeIf { it.voiceKey == entry.key } ?: return
+        pendingCallback = null
+        val url = VoiceLinks.callbackUrl(
+            callback.url, entry.key, entry.systemVoiceName(callback.language)
+        )
+        try {
+            // Through the application: the download may finish after
+            // this screen was left.
+            applicationContext.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "no app answers the callback link", e)
+        }
+    }
+
+    /** A failed or cancelled download never opens the callback. */
+    private fun dropCallback(key: String) {
+        if (pendingCallback?.voiceKey == key) pendingCallback = null
+    }
+
+    private fun applyFilter() {
+        val code = languageCode
+        val filtered = visibleEntries()
+        // The active voice may be one voice of a pack; rows are models.
+        val active = prefs.activeModelName
         // Sizes follow the Voice format setting (read at bind time, so a
         // change in Settings shows as soon as the user returns here).
         val format = VoiceFormatStore(this).current
@@ -288,6 +433,8 @@ class VoiceListActivity : Activity() {
                 isInstalled = entry.key in installedKeys,
                 isActive = entry.key == active,
                 displaySizeBytes = entry.effectiveTotalSizeBytes(format, streaming),
+                // A pack names its voices, this language's first.
+                speakerLines = entry.speakerLines(code),
                 downloadState = overlay?.state ?: RowDownloadState.IDLE,
                 progressPercent = overlay?.percent ?: 0,
                 errorMessage = overlay?.error,
@@ -321,6 +468,9 @@ class VoiceListActivity : Activity() {
         try {
             startActivity(
                 Intent(VoiceListContract.ACTION_VOICE_DETAIL)
+                    // Kept inside this app: the original Piper app
+                    // declares the same action.
+                    .setPackage(packageName)
                     .putExtra(VoiceListContract.EXTRA_VOICE_NAME, entry.key)
             )
         } catch (e: ActivityNotFoundException) {
@@ -354,18 +504,20 @@ class VoiceListActivity : Activity() {
             }
             applyFilter()
             root.announceForAccessibility(
-                getString(R.string.voice_download_done_announcement, entry.displayName)
+                getString(R.string.voice_download_done_announcement, entry.baseTitle)
             )
+            returnToCaller(entry)
         }
 
         override fun onError(entry: VoiceCatalogEntry, message: String) {
             lastPercent.remove(entry.key)
+            dropCallback(entry.key)
             rowState[entry.key] = RowOverlay(RowDownloadState.FAILED, 0, message)
             applyFilter()
             root.announceForAccessibility(
                 getString(
                     R.string.voice_download_error_announcement,
-                    entry.displayName, message
+                    entry.baseTitle, message
                 )
             )
         }
@@ -383,6 +535,7 @@ class VoiceListActivity : Activity() {
 
     private fun cancelDownload(entry: VoiceCatalogEntry) {
         manager.cancel(entry.key)
+        dropCallback(entry.key)
         rowState.remove(entry.key)
         applyFilter()
     }
@@ -390,7 +543,7 @@ class VoiceListActivity : Activity() {
     private fun confirmDelete(entry: VoiceCatalogEntry) {
         AlertDialog.Builder(this)
             .setTitle(R.string.voice_delete_title)
-            .setMessage(getString(R.string.voice_delete_message, entry.displayName))
+            .setMessage(getString(R.string.voice_delete_message, entry.baseTitle))
             .setPositiveButton(R.string.voice_delete_confirm) { _, _ -> deleteVoice(entry) }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
@@ -405,7 +558,7 @@ class VoiceListActivity : Activity() {
                 rowState.remove(entry.key)
                 applyFilter()
                 root.announceForAccessibility(
-                    getString(R.string.voice_deleted_announcement, entry.displayName)
+                    getString(R.string.voice_deleted_announcement, entry.baseTitle)
                 )
             }
         }.apply { isDaemon = true; start() }
@@ -415,7 +568,7 @@ class VoiceListActivity : Activity() {
         prefs.activeVoiceName = entry.key
         applyFilter()
         root.announceForAccessibility(
-            getString(R.string.voice_set_active_announcement, entry.displayName)
+            getString(R.string.voice_set_active_announcement, entry.baseTitle)
         )
     }
 
@@ -457,7 +610,7 @@ class VoiceListActivity : Activity() {
             if (sampleKey != entry.key) return@setOnPreparedListener
             sampleState = RowSampleState.PLAYING
             statusView.text =
-                getString(R.string.voice_sample_playing, entry.displayName)
+                getString(R.string.voice_sample_playing, entry.baseTitle)
             adapter.updateRow(entry.key) { it.copy(sampleState = sampleState) }
             player.start()
         }
@@ -543,7 +696,7 @@ class VoiceListActivity : Activity() {
                 val text = PreviewSamples.sampleTextFor(resources, entry.languageCode)
                 runOnUiThread {
                     statusView.text =
-                        getString(R.string.voice_preview_playing, entry.displayName)
+                        getString(R.string.voice_preview_playing, entry.baseTitle)
                 }
                 // Async: the player owns its worker thread; the engine must
                 // stay open until stopPreview() closes it.
@@ -585,6 +738,12 @@ class VoiceListActivity : Activity() {
         }
     }
 
+    private data class PendingCallback(
+        val voiceKey: String,
+        val url: String,
+        val language: String?
+    )
+
     private data class RowOverlay(
         val state: RowDownloadState,
         val percent: Int,
@@ -592,8 +751,17 @@ class VoiceListActivity : Activity() {
     )
 
     companion object {
-        /** Canonical language code for language mode (see class doc). */
+        /** The group to show in language mode (see class doc). */
         const val EXTRA_LANGUAGE_CODE = "language_code"
+
+        /** Catalog key of the voice a link asked for (see class doc). */
+        const val EXTRA_VOICE_KEY = "link_voice_key"
+
+        /** The link to open once that voice is installed. */
+        const val EXTRA_CALLBACK = "link_callback"
+
+        /** The link's `L` value, as sent. */
+        const val EXTRA_LINK_LANGUAGE = "link_language"
         private const val TAG = "VoiceListActivity"
     }
 }

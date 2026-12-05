@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import dev.ihorshevchuk.piper.tts.FileVoiceStore
+import dev.ihorshevchuk.piper.tts.VoiceLabels
 import dev.ihorshevchuk.piper.tts.VoicePrefs
 import java.io.File
 import java.io.InterruptedIOException
@@ -17,8 +18,8 @@ import java.util.concurrent.Future
  * Downloads Piper voices into the directory the TTS service scans
  * ([FileVoiceStore]), and deletes them again.
  *
- * Threading: one background serial executor for all downloads; [Listener]
- * callbacks are posted to the main thread.
+ * Threading: one background serial executor for all downloads, shared by
+ * every instance; [Listener] callbacks are posted to the main thread.
  *
  * Download state is session-scoped: every attempt gets a
  * token from [DownloadSessions], and progress / completion / error
@@ -61,18 +62,47 @@ class VoiceDownloadManager(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "voice-download").apply { isDaemon = true }
-    }
+
+    // Downloads belong to the app, not to the screen that started
+    // them: every manager shares one executor and one session registry
+    // (see the companion object). A screen that is reopened - or opened
+    // again by a link - while a voice is downloading sees that download
+    // and can [attach] to it instead of starting a second one onto the
+    // same partial file.
+    private val executor get() = sharedExecutor
 
     /** Session registry: the per-key state, token-gated (see class doc). */
-    internal val sessions = DownloadSessions()
-    private val futures = ConcurrentHashMap<UUID, Future<*>>()
+    internal val sessions get() = sharedSessions
+    private val futures get() = sharedFutures
 
     /** Catalog entries; serves the disk cache offline. */
     @Throws(java.io.IOException::class)
     fun fetchCatalog(forceRefresh: Boolean = false): List<VoiceCatalogEntry> =
-        catalog.getCatalog(forceRefresh)
+        catalog.getCatalog(forceRefresh).also(::syncLabels)
+
+    /**
+     * Brings the sidecars of installed catalog voices in line with the
+     * catalog (see [VoiceLabels]), so a voice the catalog relabels - or
+     * one installed before it had labels - is registered with the
+     * system as the catalog now says. Voices the catalog does not list
+     * (imported models) are left alone. Returns how many changed.
+     */
+    fun syncLabels(entries: List<VoiceCatalogEntry>): Int {
+        var changed = 0
+        for (entry in entries) {
+            try {
+                if (isInstalled(entry) &&
+                    VoiceLabels.write(voicesDir, entry.key, entry.systemLabels())
+                ) {
+                    changed++
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "label sync failed: ${entry.key}", e)
+            }
+        }
+        if (changed > 0) Log.i(TAG, "updated labels of $changed installed voice(s)")
+        return changed
+    }
 
     /** Keys of fully downloaded voices (`<key>.onnx` present). */
     fun installedKeys(): Set<String> =
@@ -117,34 +147,66 @@ class VoiceDownloadManager(
             return false
         }
         val token = sessions.begin(entry.key)
+        // Callbacks go through a relay, so a later screen can take
+        // them over (see [attach]).
+        val relay = Relay(listener)
+        relays[token] = relay
         val format = formatStore.current
         val streaming = streamingStore.enabled
         val future = executor.submit {
             try {
-                runDownload(entry, token, format, streaming, listener)
+                runDownload(entry, token, format, streaming, relay)
                 if (sessions.isCurrent(entry.key, token) &&
                     !sessions.isCancelled(token)
                 ) {
-                    postComplete(entry, listener)
+                    postComplete(entry, relay)
                 }
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                onDownloadFailed(entry, token, listener, "cancelled")
+                onDownloadFailed(entry, token, relay, "cancelled")
             } catch (e: InterruptedIOException) {
-                onDownloadFailed(entry, token, listener, "cancelled")
+                onDownloadFailed(entry, token, relay, "cancelled")
             } catch (e: Exception) {
                 Log.w(TAG, "download failed: ${entry.key}", e)
-                onDownloadFailed(entry, token, listener, e.message ?: "download failed")
+                onDownloadFailed(entry, token, relay, e.message ?: "download failed")
                 // The .part file is intentionally left behind for resume.
             } finally {
                 // Token-gated teardown: a stale session cannot remove a
                 // replacement session's registration.
                 sessions.end(entry.key, token)
                 futures.remove(token)
+                relays.remove(token)
             }
         }
         futures[token] = future
         return true
+    }
+
+    /**
+     * Sends the callbacks of [key]'s running download to [listener]
+     * from now on, in place of whoever started it. Returns false when
+     * [key] is not downloading. Call on the main thread.
+     */
+    fun attach(key: String, listener: Listener?): Boolean {
+        val token = sessions.current(key) ?: return false
+        val relay = relays[token] ?: return false
+        relay.target = listener
+        return true
+    }
+
+    /** Forwards to whichever listener currently follows the download. */
+    private class Relay(@Volatile var target: Listener?) : Listener {
+        override fun onProgress(entry: VoiceCatalogEntry, bytesDownloaded: Long, totalBytes: Long) {
+            target?.onProgress(entry, bytesDownloaded, totalBytes)
+        }
+
+        override fun onComplete(entry: VoiceCatalogEntry) {
+            target?.onComplete(entry)
+        }
+
+        override fun onError(entry: VoiceCatalogEntry, message: String) {
+            target?.onError(entry, message)
+        }
     }
 
     /**
@@ -192,7 +254,9 @@ class VoiceDownloadManager(
         )
         if (files.none { it.isFile }) return false
         files.forEach { it.delete() }
-        if (prefs.activeVoiceName == key) {
+        // The catalog sidecar goes with the voice.
+        File(voicesDir, VoiceLabels.fileName(key)).delete()
+        if (prefs.activeModelName == key) {
             prefs.clear()
             Log.i(TAG, "cleared active voice after deleting $key")
         }
@@ -219,6 +283,9 @@ class VoiceDownloadManager(
         val configDest = File(voicesDir, entry.configFileName)
 
         postProgress(entry, token, listener, 0, total)
+        // The sidecar first: the TTS service lists a voice as soon as
+        // its model file lands, and must already know its languages.
+        VoiceLabels.write(voicesDir, entry.key, entry.systemLabels())
         if (split != null) {
             // Streaming storage: the encoder/decoder pair replaces the
             // model file. Each part is verified against the catalog's
@@ -297,5 +364,13 @@ class VoiceDownloadManager(
     companion object {
         private const val TAG = "VoiceDownloadManager"
         private const val CATALOG_CACHE_FILE = "voices_catalog.json"
+
+        // Process-wide download state (see the note at the top of the class).
+        private val sharedExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "voice-download").apply { isDaemon = true }
+        }
+        private val sharedSessions = DownloadSessions()
+        private val sharedFutures = ConcurrentHashMap<UUID, Future<*>>()
+        private val relays = ConcurrentHashMap<UUID, Relay>()
     }
 }

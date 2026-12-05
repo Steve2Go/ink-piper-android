@@ -10,6 +10,7 @@ import android.util.Log
 import dev.ihorshevchuk.piper.engine.PiperCreateOptions
 import dev.ihorshevchuk.piper.engine.PiperEngine
 import dev.ihorshevchuk.piper.utils.SpeedCurve
+import dev.ihorshevchuk.piper.utils.SpeechMarkerType
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -70,8 +71,8 @@ class PiperTtsService : TextToSpeechService() {
             try {
                 espeakDataDir = EspeakDataInstaller.ensure(this@PiperTtsService)
                 val preferred = voicePrefs.activeVoiceName
-                val voice = preferred?.let { voiceStore.findVoice(it) }
-                    ?: voiceStore.listVoices().firstOrNull()
+                val voice = preferred?.let { voiceStore.findSystemVoice(it) }
+                    ?: voiceStore.listSystemVoices().firstOrNull()
                 if (voice != null) {
                     synchronized(engineLock) { engineFor(voice) }
                     Log.i(TAG, "preloaded voice ${voice.name}")
@@ -99,7 +100,7 @@ class PiperTtsService : TextToSpeechService() {
             return
         }
         try {
-            val installed = voiceStore.listVoices()
+            val installed = voiceStore.listSystemVoices()
             val voice = VoiceResolver.resolve(
                 installed = installed,
                 requestVoiceName = request.voiceName?.takeIf { it.isNotEmpty() },
@@ -116,6 +117,8 @@ class PiperTtsService : TextToSpeechService() {
             // Speed mapping: the 17-point curve + 2.2x sibilant clamp,
             // never the naive 1/rate.
             val lengthScale = SpeedCurve.lengthScaleForAndroidSpeechRate(request.speechRate)
+            Log.i(TAG, "synthesize ${text.length} chars voice=${voice.name} " +
+                "speechRate=${request.speechRate} lengthScale=$lengthScale")
 
             synchronized(engineLock) {
                 if (stopRequested.get()) {
@@ -135,25 +138,61 @@ class PiperTtsService : TextToSpeechService() {
                     reportError(callback, TextToSpeech.ERROR_SYNTHESIS)
                     return
                 }
-                val options = eng.defaultSynthesizeOptions().copy(lengthScale = lengthScale)
+                val defaults = eng.defaultSynthesizeOptions()
+                val options = defaults.copy(
+                    lengthScale = lengthScale,
+                    // A pack speaker is its own system voice: same
+                    // loaded model, its own speaker id.
+                    speakerId = voice.speakerId ?: defaults.speakerId
+                )
                 val chunkLimit = callback.maxBufferSize.takeIf { it > 0 } ?: 8192
                 var streaming = true
                 // PiperEngine.synthesize splits into sentences internally
                 // (piper-utils SentenceSplitter) and
                 // skips a failed sentence instead of aborting the utterance.
+                // Each sentence's audio is held until its word positions
+                // arrive (straight after its last sample), so the positions
+                // can be given to the framework BEFORE the audio. Writing
+                // audio blocks until the listener has nearly caught up, so
+                // positions sent after it would all arrive late and in a
+                // burst, and a reading app's underline would jump a sentence
+                // at a time instead of following each word.
+                val pending = ArrayList<FloatArray>()
+                fun writePending() {
+                    for (samples in pending) {
+                        if (!streaming || stopRequested.get() || !callback.hasStarted()) break
+                        val pcm = PcmConverter.floatToPcm16Bytes(samples)
+                        var offset = 0
+                        while (offset < pcm.size && !stopRequested.get() && callback.hasStarted()) {
+                            val n = minOf(chunkLimit, pcm.size - offset)
+                            if (callback.audioAvailable(pcm, offset, n) != TextToSpeech.SUCCESS) {
+                                streaming = false
+                                break
+                            }
+                            offset += n
+                        }
+                    }
+                    pending.clear()
+                }
                 eng.synthesize(text, options, onSamples = { samples ->
                     if (!streaming || stopRequested.get() || !callback.hasStarted()) return@synthesize
-                    val pcm = PcmConverter.floatToPcm16Bytes(samples)
-                    var offset = 0
-                    while (offset < pcm.size && !stopRequested.get() && callback.hasStarted()) {
-                        val n = minOf(chunkLimit, pcm.size - offset)
-                        if (callback.audioAvailable(pcm, offset, n) != TextToSpeech.SUCCESS) {
-                            streaming = false
-                            return@synthesize
-                        }
-                        offset += n
+                    pending.add(samples)
+                }, onMarkers = { markers ->
+                    if (!streaming || stopRequested.get() || !callback.hasStarted()) return@synthesize
+                    // A marker's byte offset counts float32 samples from the
+                    // start of the utterance; the framework wants frames.
+                    for (marker in markers) {
+                        if (marker.type != SpeechMarkerType.WORD) continue
+                        val start = marker.range.location
+                        val end = start + marker.range.length
+                        if (start < 0 || end > text.length || end <= start) continue
+                        callback.rangeStart(marker.byteOffset / 4, start, end)
                     }
+                    writePending()
                 })
+                // Audio with no word positions after it (a pause, or a
+                // sentence the engine could not place in the text).
+                writePending()
                 callback.done()
             }
         } catch (e: Exception) {
@@ -211,11 +250,18 @@ class PiperTtsService : TextToSpeechService() {
     }
 
     /**
-     * Returns the engine with [voice] loaded, loading it on first use or
-     * when the requested voice differs. Must be called holding [engineLock].
+     * Returns the engine with [voice]'s model loaded, loading it on first
+     * use or when the requested voice needs another model. The speakers of
+     * a pack share their model, so switching between them never reloads.
+     * Must be called holding [engineLock].
      */
     private fun engineFor(voice: VoiceInfo): PiperEngine? {
-        engine?.let { if (loadedVoiceName == voice.name) return it }
+        engine?.let {
+            if (loadedVoiceName == voice.modelName) {
+                currentLocale = voice.locale
+                return it
+            }
+        }
         return try {
             try {
                 engine?.close()
@@ -231,7 +277,7 @@ class PiperTtsService : TextToSpeechService() {
             PiperEngine(options, filesDir).also {
                 val loadMs = android.os.SystemClock.elapsedRealtime() - loadStartMs
                 engine = it
-                loadedVoiceName = voice.name
+                loadedVoiceName = voice.modelName
                 loadedSampleRate = VoiceSampleRate.fromConfig(voice.configFile)
                 currentLocale = voice.locale
                 Log.i(TAG, "loaded voice ${voice.name} in ${loadMs}ms " +
@@ -256,7 +302,7 @@ class PiperTtsService : TextToSpeechService() {
         val normCountry = LanguageNormalizer.normalizeCountry(country ?: "")
 
         val voices = try {
-            voiceStore.listVoices()
+            voiceStore.listSystemVoices()
         } catch (e: Exception) {
             Log.w(TAG, "onIsLanguageAvailable: voice listing failed", e)
             emptyList()
@@ -298,8 +344,30 @@ class PiperTtsService : TextToSpeechService() {
         return availability
     }
 
+    /**
+     * The framework's default treats a voice name as a language tag and
+     * rejects anything else, so `TextToSpeech.setVoice()` would fail for
+     * every Piper voice ("en_GB-cori-medium", "en_GB-vctk-medium#p264").
+     * A name is valid when that voice is installed.
+     */
+    override fun onIsValidVoiceName(voiceName: String?): Int {
+        if (voiceName.isNullOrEmpty()) return TextToSpeech.ERROR
+        return try {
+            if (voiceStore.findSystemVoice(voiceName) != null) TextToSpeech.SUCCESS
+            else TextToSpeech.ERROR
+        } catch (e: Exception) {
+            Log.w(TAG, "onIsValidVoiceName failed for $voiceName", e)
+            TextToSpeech.ERROR
+        }
+    }
+
     override fun onLoadVoice(voiceName: String): Int {
-        val voice = voiceStore.findVoice(voiceName) ?: return TextToSpeech.ERROR
+        val voice = try {
+            voiceStore.findSystemVoice(voiceName)
+        } catch (e: Exception) {
+            Log.w(TAG, "onLoadVoice: voice listing failed", e)
+            null
+        } ?: return TextToSpeech.ERROR
         return try {
             synchronized(engineLock) { engineFor(voice) }
                 ?: return TextToSpeech.ERROR
@@ -313,11 +381,11 @@ class PiperTtsService : TextToSpeechService() {
 
     override fun onGetVoices(): List<Voice> {
         return try {
-            voiceStore.listVoices().map { v ->
+            voiceStore.listSystemVoices().map { v ->
                 Voice(
                     v.name,
                     v.locale,
-                    qualityForVoiceName(v.name),
+                    qualityForVoiceName(v.modelName),
                     Voice.LATENCY_NORMAL,
                     false,
                     setOf(FEATURE_PIPER_VOICE)
@@ -333,7 +401,7 @@ class PiperTtsService : TextToSpeechService() {
         val normLang = LanguageNormalizer.normalizeLanguage(lang)
         val normCountry = LanguageNormalizer.normalizeCountry(country)
         return try {
-            val voices = voiceStore.listVoices()
+            val voices = voiceStore.listSystemVoices()
             voices.find {
                 it.locale.language == normLang && normCountry.isNotEmpty() &&
                     it.locale.country.equals(normCountry, ignoreCase = true)

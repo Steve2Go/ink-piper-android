@@ -1,145 +1,189 @@
-<p align="center">
-  <a href="https://play.google.com/apps/testing/dev.ihorshevchuk.piper">
-    <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="130"><br>
-    <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" width="180" alt="Get it on Google Play">
-  </a>
-</p>
+# Ink: More Voices (Android)
 
-<h3 align="center">
-  Piper is now in closed testing on Google Play! 🎉<br>
-  Experience high-quality <b>offline neural text-to-speech</b> directly on your device.<br><br>
-  Want to join the test?<br>
-  First join the <a href="https://groups.google.com/g/piper-android-testers">testers group</a>,
-  then <a href="https://play.google.com/apps/testing/dev.ihorshevchuk.piper">opt in and install</a> 🚀<br><br>
-  Or grab the latest build from the
-  <a href="https://github.com/piper-tts-apps/piper-app-android/releases/tag/latest">GitHub Releases page</a>
-</h3>
+Free, open-source neural voices for Android, installed as a system text-to-speech engine that any app
+can read aloud with.
 
-# ⚠️ Powerful hardware required
+Ink: More Voices for Android is a fork of
+[Piper App for Android](https://github.com/piper-tts-apps/piper-app-android) by Ihor Shevchuk. It is the
+Android twin of [Ink: More Voices for iPhone, iPad and Mac](https://github.com/Steve2Go/ink-piper).
 
-Piper runs large neural speech models entirely on your device - there is no cloud server to do the work for you. **This app requires powerful hardware to run well.** On a recent flagship or high-end device, voices are fast and smooth. On entry-level or older phones, synthesis can be very slow, with long pauses, and may not keep up with TalkBack or fast reading - please do not expect a usable experience on basic devices. If your device is lighter, prefer Compact (INT8) voices, but a powerful processor and plenty of memory is what Piper is designed for.
+## Why it exists
 
-[![CI](https://github.com/piper-tts-apps/piper-app-android/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/piper-tts-apps/piper-app-android/actions/workflows/ci.yml)
+Its one purpose is to make these voices easier to find and install for people who aren't technical.
+The original app is excellent, and everything that speaks here is its work. But a new user opening it
+meets some two hundred voices named after research datasets, voices that can't be used in every
+setting, and packs whose contents are anonymous ids. This fork changes only that:
 
-# 📥 Cloning & Building Piper
+- a shorter, curated voice list (the same `voices.json` the Apple app uses, built by its
+  `Scripts/curate_voices.py`)
+- plain names in place of dataset names, and named voices inside packs
+- every voice of a pack offered to the system as a voice of its own
+- packs with mixed accents listed under each language they contain
+- links other apps can use to send people straight to a language or a voice
 
-## System Requirements
+It is renamed and uses its own application id (`org.inkreader.voices`) so it can be installed beside
+the original. If you are comfortable choosing voices yourself, use the original app: it offers more of
+them.
 
-* Android 8.0+ (API 26) to run the app
-* JDK 17
-* Android SDK 35 + build-tools 35.0.0
-* Android NDK 27.0.12077973 (the version pinned in piper-kotlin's `gradle.properties`)
-* CMake (SDK package `cmake;3.22.1` or a system install)
+## Use it from your own app
 
----
+The voices it installs are ordinary system text-to-speech voices, and the app can be opened at a
+language or a voice with a simple link, returning to your app when the voice is ready. Any app is
+welcome to use both. The links and the voice catalogue are the same on both platforms and are
+described in the Apple repository's
+[INTEGRATION.md](https://github.com/Steve2Go/ink-piper/blob/main/INTEGRATION.md). What differs on
+Android:
 
-## Getting the Sources
+**Speaking with an installed voice.** The app is a text-to-speech engine. Bind to it by package name
+and use its voices like any other engine's:
 
-The app builds against the [piper-kotlin](https://github.com/piper-tts-apps/piper-kotlin)
-engine library through a Gradle composite build, so check out both repos
+```kotlin
+val tts = TextToSpeech(context, { status -> /* ready */ }, "org.inkreader.voices")
+val voices = tts.voices              // android.speech.tts.Voice
+tts.voice = voices.first { it.name == "en_GB-cori-medium" }
+```
+
+- `Voice.getName()` is the catalogue key for a one-voice model: `en_GB-cori-medium`.
+- Each voice inside a pack is a system voice of its own, named `<key>#<speaker key>`:
+  `en_GB-vctk-medium#p264`, `en_GB-semaine-medium#prudence`. The pack's bare key is not listed, but
+  speaks with the pack's first voice if you ask for it.
+- `Voice.getLocale()` is the language the voice is registered under: the catalogue's `system_language`
+  or the speaker's `speaker_languages` entry when it has one, otherwise the model's own language.
+- Android voices have no display name. Take readable names from the catalogue (`display_name`,
+  `speaker_names`, `pack_name`), as INTEGRATION.md describes.
+- A catalogue voice is installed when `tts.voices` contains its name (for a pack, a name starting
+  with `<key>#`). No shared storage is involved.
+
+**Finding out whether the app is installed.** Declare the package (and, to bind to the engine on
+Android 11 and later, the text-to-speech service action) in your manifest:
+
+```xml
+<queries>
+    <package android:name="org.inkreader.voices" />
+    <intent>
+        <action android:name="android.intent.action.TTS_SERVICE" />
+    </intent>
+</queries>
+```
+
+```kotlin
+val installed = packageManager.getLaunchIntentForPackage("org.inkreader.voices") != null
+```
+
+**Opening the app.** Open the same links with an `ACTION_VIEW` intent:
+
+```kotlin
+startActivity(Intent(Intent.ACTION_VIEW,
+    Uri.parse("inkvoices://open?voice=en_GB-cori-medium&L=en-GB&callback=myapp%3A%2F%2Fvoice-installed")))
+```
+
+**Returning to your app.** The callback link is opened with an `ACTION_VIEW` intent, with `voice`
+(the catalogue key) and `id` (the system voice name, ready for the lookup above) added to its query.
+Give the activity that should receive it an intent filter for your scheme. A callback must be another
+app's link: `http`, `https`, `file`, `content`, `intent`, `tel`, `sms`, `mailto`, `market` and
+`inkvoices` links are ignored. If the download fails or is cancelled, the callback is not opened.
+
+The app is not on Google Play yet. Until it is, build it from this repository to try the links.
+
+InkReader, the reading app this fork was made for, uses exactly these links and the system
+text-to-speech API, nothing else. When InkReader (`org.inkreader.app`) is installed, the voice screens
+show a button that switches back to it.
+
+## Building
+
+Requirements:
+
+- Android 8.0 (API 26) or later to run the app
+- JDK 17
+- Android SDK 36, NDK 29.0.14206865 and CMake
+- the engine library, [ink-piper-kotlin](https://github.com/Steve2Go/ink-piper-kotlin) (our fork of
+  piper-kotlin, on the same build tools), checked out beside this repository in a folder named
+  `piper-kotlin`
+
+The build uses Gradle 9.6 with the Android Gradle plugin 9.4 (Kotlin support is built into the plugin).
+
+The app builds against piper-kotlin through a Gradle composite build, so the two repositories must sit
 side by side:
 
 ```bash
-git clone https://github.com/piper-tts-apps/piper-app-android.git
-git clone --recurse-submodules https://github.com/piper-tts-apps/piper-kotlin.git
+git clone https://github.com/Steve2Go/ink-piper-android.git
+git clone --recurse-submodules https://github.com/Steve2Go/ink-piper-kotlin.git piper-kotlin
 ```
-
-The layout must be:
 
 ```
 piper-kotlin        - :piper-engine, :piper-utils, :piper-player
-piper-app-android   - this repo (:app, :tts-service, :voice-download)
+ink-piper-android   - this repository (:app, :tts-service, :voice-download)
 ```
 
----
-
-## Prepare Dependencies
-
-Fetch the native dependencies (ONNX Runtime + the vendored sources) once,
-from the library repo:
+Fetch the native dependencies once, from the library, then compile the eSpeak NG data into the app's
+assets (not kept in git, about 31 MB):
 
 ```bash
-cd ../piper-kotlin
-./scripts/fetch-native-deps.sh
-cd ../piper-app-android
-```
-
-Then compile the espeak-ng runtime data into the app's assets
-(git-ignored, ~31 MB):
-
-```bash
+cd piper-kotlin && ./scripts/fetch-native-deps.sh && cd ../ink-piper-android
 ./scripts/stage-espeak-data.sh
 ```
 
----
-
-## Build
+Build and test:
 
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:assembleDebug      # app/build/outputs/apk/debug/app-debug.apk
+./gradlew test                    # JVM unit tests of all three modules
+./gradlew :app:installDebug       # onto a connected device or emulator
 ```
 
-The APK lands at `app/build/outputs/apk/debug/app-debug.apk` (~93 MB with
-all assets).
+piper-kotlin pins the NDK version in its `gradle.properties`. To build with a different one you have
+installed, add `-Ppiper.ndkVersion=<version>` to the commands above.
 
-### Available Gradle Tasks
+To use the voices system-wide, choose **Ink: More Voices** as the preferred engine in the system's
+text-to-speech settings (the app's Help screen has a shortcut).
 
-| Task | Description |
-|------|-------------|
-| `./gradlew :app:assembleDebug` | Build the debug APK |
-| `./gradlew testDebugUnitTest` | Run all modules' JVM unit tests |
-| `./gradlew :app:installDebug` | Build and install on a connected device/emulator |
+## The voice list
 
----
+The list the app shows is `voices.json` in the
+[Apple repository](https://github.com/Steve2Go/ink-piper), read from GitHub and kept for five minutes.
+It is generated there by `Scripts/curate_voices.py`: the upstream catalogue, with voices left out
+whose terms don't clearly allow general use, and the readable names, packs and recommendations added.
+Each voice keeps its own licence, shown in the app and in the file's `license` field. A few voices are
+included under non-commercial terms; they are named in that script.
 
-# 📱 Running the App
+Model files are downloaded from Ihor Shevchuk's
+[catalogue](https://huggingface.co/IhorShevchuk/piper1-voices-fp16-quantized), unless a voice names
+another address.
 
-## Emulator
+### Voice credits
 
-1. Create/start an Android emulator (API 26+)
-2. `./gradlew :app:installDebug`
+- **Australian English Voice Pack** (`en_AU-librivox-medium`): trained and published by
+  [Data Craftsman Australia](https://huggingface.co/DataCraftsmanAustralia/piper-en_AU-librivox-medium)
+  under CC BY 4.0, from public-domain LibriVox recordings by the readers `son_of_the_exiles`, `jenno`,
+  `lucy_burgoyne_1950_2014`, `magdalena`, `algy_pug`, `timothy_ferguson`, `howard_skyman`,
+  `ophelia_darcy`, `kirsty_leishman` and `jane_bennett`. It was built on the Jenny TTS dataset: the
+  base voice is **Jenny (Dioco)**. The copy of its config in the Apple repository's `voices/` adds the
+  dataset name, language and quality this app needs; nothing else is changed.
+- **Jenny Dioco**: Jenny (Dioco), <https://github.com/dioco-group/jenny-tts-dataset>.
 
----
+Every other voice's source and licence is in its catalogue entry and shown in the app.
 
-## Physical Device
+## Project structure
 
-1. Enable USB debugging on the device
-2. Install the APK:
+- `:app` – the screens: languages and search, voice detail, Settings, Help, the reader, and the
+  `inkvoices://` links
+- `:tts-service` – the Android `TextToSpeechService` that provides the system voices
+- `:voice-download` – the voice list, downloads (resumable, verified) and samples
+- `piper-kotlin` (sibling repository) – `:piper-engine` (JNI over libpiper), `:piper-utils`,
+  `:piper-player`
 
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+## Licence
 
-On first preview the app stages espeak-ng-data from assets into its
-private filesDir; voices download into `<files>/voices/` (shared with
-the TTS service).
+GPL-3.0, as the original app and the engine it uses (Piper, eSpeak NG). See [LICENSE](LICENSE).
 
-To use Piper as the system voice, select it as the preferred engine in
-the system's **Text-to-speech** settings (the app's Settings screen has
-a shortcut).
+Modified from the original project from December 2026.
 
----
+## Credits
 
-# Project Structure
-
-* `:app` – The app shell: the unified voice list (installed languages,
-  all languages, flat search), voice detail (preview / set active /
-  delete), Settings, Help, and the reader.
-* `:tts-service` – Android `TextToSpeechService` backed by the piper-kotlin
-  engine, so any app on the device can use Piper voices.
-* `:voice-download` – Voice catalog browser with resumable downloads,
-  MD5 verification, per-voice preview, and listen-before-install samples.
-* `piper-kotlin` (sibling repo) – `:piper-engine` (JNI over libpiper),
-  `:piper-utils` (speech-rate curve, sentence splitting, markers),
-  `:piper-player` (streaming playback).
-
-## Notes
-
-- Speech-rate mapping: Android rates are physical multipliers
-  (100 = 1x), clamped to 2.2x so `length_scale` never drops below 0.45
-  (PT-BR sibilant protection).
-- All user-facing strings live in `res/values/strings.xml`.
-
-# License
-
-GPL-3.0, matching piper1-gpl.
+- [Piper App for Android](https://github.com/piper-tts-apps/piper-app-android) and
+  [piper-kotlin](https://github.com/piper-tts-apps/piper-kotlin) by Ihor Shevchuk: the app this is a
+  fork of, and its engine library.
+- [Piper](https://github.com/OHF-Voice/piper1-gpl) by the OHF-Voice community, and
+  [eSpeak NG](https://github.com/espeak-ng/espeak-ng).
+- The people who recorded, trained and published each voice; see the voice credits above and each
+  voice's licence in the app.

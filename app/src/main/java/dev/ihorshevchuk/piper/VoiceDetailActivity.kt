@@ -426,7 +426,8 @@ class VoiceDetailActivity : Activity() {
     }
 
     private fun refreshActiveState() {
-        val isActive = prefs.activeVoiceName == voice.name
+        // The active voice may be one voice of this pack.
+        val isActive = prefs.activeModelName == voice.name
         activeBadge.visibility = if (isActive) View.VISIBLE else View.GONE
         setActiveButton.visibility = if (isActive) View.GONE else View.VISIBLE
     }

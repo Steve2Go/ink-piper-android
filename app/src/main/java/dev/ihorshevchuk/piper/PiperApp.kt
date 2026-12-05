@@ -20,7 +20,7 @@ class PiperApp : Application() {
             try {
                 val store = FileVoiceStore(File(filesDir, FileVoiceStore.VOICES_DIR_NAME))
                 val prefs = VoicePrefs(this)
-                val voice = prefs.activeVoiceName?.let(store::findVoice)
+                val voice = prefs.activeModelName?.let(store::findVoice)
                     ?: store.listVoices().firstOrNull()
                 if (voice != null) {
                     EngineCacheHolder.get(this).warm(voice)

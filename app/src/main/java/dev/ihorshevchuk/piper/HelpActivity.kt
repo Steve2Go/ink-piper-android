@@ -13,7 +13,8 @@ import android.widget.Toast
 /**
  * Help screen: the seven help lines, written for the Android TTS
  * settings flow, plus a button that opens the system TTS settings
- * directly.
+ * directly, and a closing line crediting the project this app is a
+ * fork of.
  */
 class HelpActivity : Activity() {
 
@@ -53,6 +54,14 @@ class HelpActivity : Activity() {
                 })
             }
         }
+
+        // Credit to the project this app is a fork of.
+        root.addView(TextView(this).apply {
+            text = getString(R.string.about_fork)
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(0, dp(8), 0, 0)
+        })
 
         setContentView(ScrollView(this).apply { addView(root) })
     }

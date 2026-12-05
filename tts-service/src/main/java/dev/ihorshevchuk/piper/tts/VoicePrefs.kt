@@ -18,6 +18,15 @@ class VoicePrefs(context: Context) {
             prefs.edit().putString(KEY_ACTIVE_VOICE, value).apply()
         }
 
+    /**
+     * The installed model the active voice speaks with: the active
+     * voice may be one speaker of a pack ("en_GB-vctk-medium#p264",
+     * chosen by a client through the system TTS API), and the app's
+     * screens deal in models.
+     */
+    val activeModelName: String?
+        get() = activeVoiceName?.let(SystemVoices::modelName)
+
     fun clear() {
         prefs.edit().remove(KEY_ACTIVE_VOICE).apply()
     }

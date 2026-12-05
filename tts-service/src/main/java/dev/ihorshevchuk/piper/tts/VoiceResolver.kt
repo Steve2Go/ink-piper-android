@@ -5,6 +5,7 @@ package dev.ihorshevchuk.piper.tts
  *
  * Priority:
  * 1. Exact voice name from the request (most specific - the client asked).
+ *    The bare name of a pack means its first speaker ([SystemVoices.find]).
  * 2. The user's persisted preferred voice, when it matches the requested
  *    language.
  * 3. Installed voice matching the requested language + country.
@@ -29,11 +30,11 @@ object VoiceResolver {
         if (installed.isEmpty()) return null
 
         if (!requestVoiceName.isNullOrEmpty()) {
-            installed.find { it.name == requestVoiceName }?.let { return it }
+            SystemVoices.find(installed, requestVoiceName)?.let { return it }
         }
 
         val preferred = preferredVoiceName?.let { name ->
-            installed.find { it.name == name }
+            SystemVoices.find(installed, name)
         }
         if (preferred != null && language.isNotEmpty() &&
             preferred.locale.language == language

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="voice_list_title">Piper voices</string>
+    <string name="voice_list_title">Voices</string>
     <!-- %1$d = voice count, %2$d = language count, %3$d = installed count -->
     <string name="voice_list_status">%1$d voices • %2$d languages • %3$d installed</string>
     <string name="voice_list_loading_catalog">Loading voice catalog…</string>

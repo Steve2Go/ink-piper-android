@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    kotlin("android")
 }
 
 // Upload signing is injected from the environment only (CI secrets).
@@ -14,7 +13,9 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.ihorshevchuk.piper"
+        // Ink: More Voices - its own id, so it installs beside the
+        // original Piper app. The Kotlin package (namespace) is kept.
+        applicationId = "org.inkreader.voices"
         minSdk = 26
         // Play requires new apps to target API 36 (Android 16).
         targetSdk = 36
@@ -25,9 +26,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     signingConfigs {

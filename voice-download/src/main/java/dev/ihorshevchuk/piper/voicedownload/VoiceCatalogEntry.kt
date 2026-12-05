@@ -1,5 +1,8 @@
 package dev.ihorshevchuk.piper.voicedownload
 
+import dev.ihorshevchuk.piper.tts.SystemVoices
+import dev.ihorshevchuk.piper.tts.VoiceLabels
+
 /**
  * Training-data provenance of a catalog voice, from its MODEL_CARD.
  * Every field is nullable,
@@ -83,7 +86,49 @@ data class VoiceCatalogEntry(
     /** The INT8 ("Compact") build, when the catalog offers one. */
     val int8Variant: VoiceVariant? = null,
     /** The split (encoder/decoder) form of the standard model, when offered. */
-    val split: VoiceSplit? = null
+    val split: VoiceSplit? = null,
+    /**
+     * The name shown in lists in place of name + quality (catalog field
+     * `display_name`), e.g. a pack named as a pack. [displayName] stays
+     * the voice's own catalog `name`.
+     */
+    val friendlyName: String? = null,
+    /** Short pack name (catalog field `pack_name`), e.g. "Semaine". */
+    val packName: String? = null,
+    /**
+     * The speakers inside the model (catalog field `speaker_id_map`),
+     * speaker key -> id, in id order. More than one makes the voice a
+     * pack: one download, one system voice per speaker.
+     */
+    val speakers: Map<String, Int> = emptyMap(),
+    /** Readable name per speaker key (catalog field `speaker_names`). */
+    val speakerNames: Map<String, String> = emptyMap(),
+    /** Extra description per speaker key (catalog field `speaker_details`). */
+    val speakerDetails: Map<String, String> = emptyMap(),
+    /** System language (BCP 47) per speaker key (catalog field `speaker_languages`). */
+    val speakerLanguages: Map<String, String> = emptyMap(),
+    /**
+     * System language (BCP 47) of a one-voice model whose speaker's
+     * accent is not the language it is filed under (catalog field
+     * `system_language`).
+     */
+    val systemLanguage: String? = null,
+    /**
+     * Where the voice is listed in place of its own language (catalog
+     * field `language_group`): a language code ("en_IE") or a literal
+     * group name ("English, various"). See [VoiceGroups].
+     */
+    val languageGroup: String? = null,
+    /** Catalog field `recommended`: said in the title, and listed first. */
+    val recommended: Boolean = false,
+    /**
+     * Full address per catalog file path, for files hosted outside the
+     * catalog's usual host (catalog field `file_urls`). Already applied
+     * to the URLs above; kept for reference.
+     */
+    val fileUrls: Map<String, String> = emptyMap(),
+    /** A sample to play when there is no sample.mp3 beside the model (`sample_url`). */
+    val sampleUrlOverride: String? = null
 ) {
     /** File name under the voices dir, e.g. "en_US-lessac-medium.onnx". */
     val modelFileName: String get() = "$key.onnx"
@@ -149,11 +194,109 @@ data class VoiceCatalogEntry(
     }
 
     /**
-     * Hosted sample audio for listening before installing:
-     * `sample.mp3` in the same catalog directory as the model file.
+     * Hosted sample audio for listening before installing: the
+     * catalog's `sample_url` when it gives one, else `sample.mp3` in
+     * the same catalog directory as the model file.
      */
     val sampleUrl: String
-        get() = onnxUrl.substringBeforeLast("/") + "/sample.mp3"
+        get() = sampleUrlOverride ?: (onnxUrl.substringBeforeLast("/") + "/sample.mp3")
+
+    // ------------------------------------------------------------------
+    // Names
+    // ------------------------------------------------------------------
+
+    /**
+     * The voice's name without the recommendation: the catalog's
+     * `display_name`, else its own name made readable plus quality
+     * ("northern_english_male" + "medium" -> "Northern English Male medium").
+     */
+    val baseTitle: String
+        get() = friendlyName ?: (VoiceNames.tidy(displayName) + " " + quality)
+
+    /** The name shown for this voice in lists. */
+    val title: String
+        get() = if (recommended) "$baseTitle (Recommended)" else baseTitle
+
+    // ------------------------------------------------------------------
+    // Packs
+    // ------------------------------------------------------------------
+
+    /** True for a model with several speakers, each its own system voice. */
+    val isPack: Boolean get() = speakers.size > 1
+
+    /** Number of voices inside a pack (0 for a one-voice model). */
+    val speakerCount: Int get() = if (isPack) speakers.size else 0
+
+    /** Speaker keys in speaker-id order (empty for a one-voice model). */
+    val speakerKeys: List<String>
+        get() = if (isPack) speakers.entries.sortedBy { it.value }.map { it.key } else emptyList()
+
+    /** Display label of one speaker: its name, then " · detail" when it has one. */
+    fun speakerLabel(speakerKey: String): String {
+        val name = speakerNames[speakerKey] ?: VoiceNames.tidy(speakerKey)
+        val detail = speakerDetails[speakerKey]
+        return if (detail.isNullOrEmpty()) name else "$name · $detail"
+    }
+
+    /**
+     * The pack's speakers labelled for display, in speaker-id order.
+     * Inside a language list ([group] is that list's language code),
+     * the speakers registered under that language come first.
+     */
+    fun speakerLabels(group: String? = null): List<String> {
+        var keys = speakerKeys
+        if (group != null) {
+            val (matching, others) = keys.partition { key ->
+                speakerLanguages[key]?.let(LanguageCodes::canonical) == group
+            }
+            keys = matching + others
+        }
+        return keys.map(::speakerLabel)
+    }
+
+    /**
+     * The lines a pack's row shows under its title: at most
+     * [maxListed] speakers, then "+ N more". Empty for a one-voice model.
+     */
+    fun speakerLines(group: String? = null, maxListed: Int = MAX_LISTED_SPEAKERS): List<String> {
+        val labels = speakerLabels(group)
+        if (labels.size <= maxListed) return labels
+        return labels.take(maxListed) + "+ ${labels.size - maxListed} more"
+    }
+
+    // ------------------------------------------------------------------
+    // System voices
+    // ------------------------------------------------------------------
+
+    /**
+     * What the TTS service needs to know about this voice once
+     * installed, stored beside the model (the service has no catalog).
+     */
+    fun systemLabels(): VoiceLabels =
+        if (isPack) {
+            VoiceLabels(
+                speakerLanguages = speakerLanguages.filterKeys { it in speakers },
+                speakerOrder = speakerKeys
+            )
+        } else {
+            VoiceLabels(systemLanguage = systemLanguage)
+        }
+
+    /**
+     * The name of the system voice this entry becomes
+     * (`android.speech.tts.Voice.getName()`): the key itself, or for a
+     * pack `<key>#<speaker>` of the first speaker registered under
+     * [language] ("en-AU" or "en_AU"), else of its first speaker.
+     */
+    fun systemVoiceName(language: String? = null): String {
+        val keys = speakerKeys
+        if (keys.isEmpty()) return key
+        val wanted = language?.trim()?.takeIf { it.isNotEmpty() }?.let(LanguageCodes::canonical)
+        val match = keys.firstOrNull { speaker ->
+            wanted != null && speakerLanguages[speaker]?.let(LanguageCodes::canonical) == wanted
+        }
+        return SystemVoices.voiceName(key, match ?: keys.first())
+    }
 
     /**
      * Community sample (rhasspy piper-samples), used when the hosted
@@ -165,5 +308,22 @@ data class VoiceCatalogEntry(
             val family = code.substringBefore("_")
             return "https://rhasspy.github.io/piper-samples/samples/" +
                 "$family/$code/$displayName/$quality/speaker_0.mp3"
+        }
+
+    companion object {
+        /** Longest list of pack voices a row spells out before "+ N more". */
+        const val MAX_LISTED_SPEAKERS = 8
+    }
+}
+
+/** Readable names from catalog and config identifiers. */
+object VoiceNames {
+    /**
+     * "northern_english_male" -> "Northern English Male": underscores
+     * become spaces and each word is capitalised.
+     */
+    fun tidy(name: String): String =
+        name.replace('_', ' ').split(' ').joinToString(" ") { word ->
+            word.lowercase().replaceFirstChar { it.uppercaseChar() }
         }
 }

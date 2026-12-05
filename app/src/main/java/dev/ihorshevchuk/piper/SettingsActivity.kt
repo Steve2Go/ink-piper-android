@@ -28,10 +28,10 @@ import java.io.File
 /**
  * Settings screen (it replaces the old About screen): the Voice
  * format picker on TOP, then Import Model from Files, then Credits &
- * Legal, engine status, app version and feedback, plus the Voice
+ * Legal, engine status and app version, plus the Voice
  * Licenses entry.
  *
- * The engine status row shows whether Piper is the system's selected
+ * The engine status row shows whether this app is the system's selected
  * TTS engine, with a button to the system TTS settings when it is not.
  */
 class SettingsActivity : Activity() {
@@ -54,6 +54,12 @@ class SettingsActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
             textSize = 18f
             setPadding(0, dp(16), 0, dp(8))
+        })
+        // Credit to the project this app is a fork of.
+        root.addView(TextView(this).apply {
+            text = getString(R.string.about_fork)
+            setTextIsSelectable(true)
+            setPadding(0, 0, 0, dp(4))
         })
         for ((titleRes, descRes, url) in CREDITS) {
             addCredit(root,
@@ -88,12 +94,6 @@ class SettingsActivity : Activity() {
                 packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
             text = getString(R.string.app_version) + ": " + appVersion
             setPadding(0, dp(16), 0, 0)
-        })
-
-        root.addView(Button(this).apply {
-            text = getString(R.string.share_feedback)
-            setOnClickListener { openUrl(FEEDBACK_URL) }
-            setPadding(0, dp(8), 0, 0)
         })
 
         setContentView(ScrollView(this).apply { addView(root) })
@@ -237,8 +237,6 @@ class SettingsActivity : Activity() {
 
     companion object {
         private const val TAG = "PiperSettings"
-        private const val FEEDBACK_URL =
-            "mailto:piper-feedback@ihor-shevchuk.dev?subject=Piper%20feedback"
 
         private val CREDITS = listOf(
             Triple(R.string.license_piper_title,
