@@ -33,7 +33,12 @@ data class VoiceInfo(
      * a pack speaker ("en_GB-vctk-medium#p264") the name before the
      * separator. Voices sharing a [modelName] share one loaded model.
      */
-    val modelName: String = name
+    val modelName: String = name,
+    /**
+     * Factor applied to this voice's samples so voices play at a similar
+     * loudness, from the catalog's level for it (1 when it gives none).
+     */
+    val gain: Float = 1f
 )
 
 /**

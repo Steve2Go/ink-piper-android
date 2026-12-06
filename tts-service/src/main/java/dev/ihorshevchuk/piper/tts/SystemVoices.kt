@@ -78,7 +78,7 @@ object SystemVoices {
     ): List<VoiceInfo> {
         if (speakers.size <= 1) {
             val locale = localeForTag(labels?.systemLanguage) ?: model.locale
-            return listOf(model.copy(locale = locale))
+            return listOf(model.copy(locale = locale, gain = labels?.gainFactor(null) ?: 1f))
         }
         val byId = speakers.entries.sortedBy { it.value }.map { it.key }
         // The catalog's order first when it has one, so "first speaker"
@@ -91,7 +91,8 @@ object SystemVoices {
                 locale = localeForTag(labels?.speakerLanguages?.get(key)) ?: model.locale,
                 speakerKey = key,
                 speakerId = speakers.getValue(key),
-                modelName = model.name
+                modelName = model.name,
+                gain = labels?.gainFactor(key) ?: 1f
             )
         }
     }

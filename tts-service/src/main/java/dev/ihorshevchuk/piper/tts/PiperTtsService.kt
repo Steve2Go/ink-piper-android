@@ -161,7 +161,7 @@ class PiperTtsService : TextToSpeechService() {
                 fun writePending() {
                     for (samples in pending) {
                         if (!streaming || stopRequested.get() || !callback.hasStarted()) break
-                        val pcm = PcmConverter.floatToPcm16Bytes(samples)
+                        val pcm = PcmConverter.floatToPcm16Bytes(samples, voice.gain)
                         var offset = 0
                         while (offset < pcm.size && !stopRequested.get() && callback.hasStarted()) {
                             val n = minOf(chunkLimit, pcm.size - offset)

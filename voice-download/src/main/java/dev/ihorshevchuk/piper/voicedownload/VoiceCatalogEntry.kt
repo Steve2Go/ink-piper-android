@@ -103,6 +103,10 @@ data class VoiceCatalogEntry(
     val speakers: Map<String, Int> = emptyMap(),
     /** Readable name per speaker key (catalog field `speaker_names`). */
     val speakerNames: Map<String, String> = emptyMap(),
+    /** Level correction in decibels (catalog field `gain_db`). */
+    val gainDb: Double? = null,
+    /** Level correction per speaker key (catalog field `speaker_gains`). */
+    val speakerGains: Map<String, Double> = emptyMap(),
     /** Extra description per speaker key (catalog field `speaker_details`). */
     val speakerDetails: Map<String, String> = emptyMap(),
     /** System language (BCP 47) per speaker key (catalog field `speaker_languages`). */
@@ -276,10 +280,12 @@ data class VoiceCatalogEntry(
         if (isPack) {
             VoiceLabels(
                 speakerLanguages = speakerLanguages.filterKeys { it in speakers },
-                speakerOrder = speakerKeys
+                speakerOrder = speakerKeys,
+                gainDb = gainDb,
+                speakerGains = speakerGains.filterKeys { it in speakers }
             )
         } else {
-            VoiceLabels(systemLanguage = systemLanguage)
+            VoiceLabels(systemLanguage = systemLanguage, gainDb = gainDb)
         }
 
     /**

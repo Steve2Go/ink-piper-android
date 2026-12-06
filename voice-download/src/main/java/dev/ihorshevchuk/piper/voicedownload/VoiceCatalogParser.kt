@@ -145,6 +145,8 @@ object VoiceCatalogParser {
             packName = string(obj, "pack_name"),
             speakers = speakerMap(obj),
             speakerNames = stringMap(obj, "speaker_names"),
+            gainDb = (obj.opt("gain_db") as? Number)?.toDouble(),
+            speakerGains = numberMap(obj, "speaker_gains"),
             speakerDetails = stringMap(obj, "speaker_details"),
             speakerLanguages = stringMap(obj, "speaker_languages"),
             systemLanguage = string(obj, "system_language"),
@@ -168,6 +170,18 @@ object VoiceCatalogParser {
             val key = keys.next()
             val value = map.opt(key) as? String ?: continue
             if (key.isNotEmpty() && value.isNotEmpty()) out[key] = value
+        }
+        return out
+    }
+
+    private fun numberMap(obj: JSONObject, name: String): Map<String, Double> {
+        val map = obj.optJSONObject(name) ?: return emptyMap()
+        val out = LinkedHashMap<String, Double>()
+        val keys = map.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = (map.opt(key) as? Number)?.toDouble() ?: continue
+            if (key.isNotEmpty()) out[key] = value
         }
         return out
     }
