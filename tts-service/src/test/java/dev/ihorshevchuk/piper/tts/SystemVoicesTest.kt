@@ -77,9 +77,10 @@ class SystemVoicesTest {
         )
         val labels = VoiceLabels(speakerOrder = listOf("b", "gone", "a"))
         val voices = SystemVoices.expand(pack, unordered, labels)
-        assertEquals(listOf("b", "a", "c"), voices.map { it.speakerKey })
+        // A speaker the catalog leaves out ("c") is not a system voice.
+        assertEquals(listOf("b", "a"), voices.map { it.speakerKey })
         // The id always comes from the model config.
-        assertEquals(listOf(1, 0, 2), voices.map { it.speakerId })
+        assertEquals(listOf(1, 0), voices.map { it.speakerId })
     }
 
     @Test

@@ -78,13 +78,22 @@ object SystemVoices {
     ): List<VoiceInfo> {
         if (speakers.size <= 1) {
             val locale = localeForTag(labels?.systemLanguage) ?: model.locale
-            return listOf(model.copy(locale = locale, gain = labels?.gainFactor(null) ?: 1f))
+            return listOf(
+                model.copy(
+                    locale = locale,
+                    gain = labels?.gainFactor(null) ?: 1f,
+                    pace = labels?.paceFactor() ?: 1f,
+                    intonation = labels?.intonationFactor() ?: 1f,
+                    rhythm = labels?.rhythmFactor() ?: 1f
+                )
+            )
         }
         val byId = speakers.entries.sortedBy { it.value }.map { it.key }
-        // The catalog's order first when it has one, so "first speaker"
-        // means the same here as in the catalog.
+        // The catalog's speakers, in its order, when it lists them: "first
+        // speaker" then means the same here as in the catalog, and a
+        // speaker the catalog leaves out of a pack is not a system voice.
         val listed = labels?.speakerOrder.orEmpty().filter { it in speakers }.distinct()
-        val ordered = listed + byId.filter { it !in listed }
+        val ordered = listed.ifEmpty { byId }
         return ordered.map { key ->
             model.copy(
                 name = voiceName(model.name, key),
@@ -92,7 +101,10 @@ object SystemVoices {
                 speakerKey = key,
                 speakerId = speakers.getValue(key),
                 modelName = model.name,
-                gain = labels?.gainFactor(key) ?: 1f
+                gain = labels?.gainFactor(key) ?: 1f,
+                pace = labels?.paceFactor() ?: 1f,
+                intonation = labels?.intonationFactor() ?: 1f,
+                rhythm = labels?.rhythmFactor() ?: 1f
             )
         }
     }

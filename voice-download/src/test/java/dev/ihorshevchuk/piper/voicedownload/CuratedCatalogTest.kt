@@ -59,7 +59,10 @@ class CuratedCatalogTest {
         assertEquals("Cori medium", cori.title)
         assertEquals("en_GB", VoiceGroups.primary(cori))
         assertEquals("en_GB-cori-medium", cori.systemVoiceName("en-GB"))
-        assertTrue(cori.systemLabels().isEmpty)
+        // Only its level: no names, languages or pace of its own.
+        assertEquals(cori.gainDb, cori.systemLabels().gainDb)
+        assertNull(cori.systemLabels().speed)
+        assertNull(cori.systemLabels().systemLanguage)
     }
 
     @Test
@@ -81,36 +84,37 @@ class CuratedCatalogTest {
     fun `vctk is a recommended pack in a named group and under each accent`() {
         val vctk = entry("en_GB-vctk-medium")
         assertTrue(vctk.isPack)
-        assertEquals(109, vctk.speakerCount)
+        // Only the speakers from outside the United Kingdom are offered.
+        assertEquals(48, vctk.speakerCount)
+        assertEquals("VCTK", vctk.packName)
         assertEquals("English International Voice Pack (VCTK Project) (Recommended)", vctk.title)
         assertEquals("English International Voice Pack (VCTK Project)", vctk.baseTitle)
         assertEquals("English, various", VoiceGroups.primary(vctk))
         assertEquals(
-            setOf("English, various", "en_GB", "en_US", "en_IE", "en_CA", "en_ZA", "en_IN",
+            setOf("English, various", "en_US", "en_IE", "en_CA", "en_ZA", "en_IN",
                 "en_AU", "en_NZ"),
             VoiceGroups.groupsOf(vctk)
         )
-        assertEquals("p239", vctk.speakerKeys.first())
-        assertEquals("Kirsty (p264) · Scottish, West Lothian", vctk.speakerLabel("p264"))
+        assertEquals("p283", vctk.speakerKeys.first())
+        assertEquals("Ciara · Irish, Cork", vctk.speakerLabel("p283"))
+        assertFalse("a Scottish speaker is left out", "p264" in vctk.speakers)
     }
 
     @Test
     fun `each vctk speaker is a system voice under its own language`() {
         val voices = systemVoices("en_GB-vctk-medium")
-        assertEquals(109, voices.size)
-        assertEquals("en_GB-vctk-medium#p239", voices.first().name)
+        assertEquals(48, voices.size)
+        assertEquals("en_GB-vctk-medium#p283", voices.first().name)
         assertTrue(voices.all { it.modelName == "en_GB-vctk-medium" })
 
-        val kirsty = voices.first { it.name == "en_GB-vctk-medium#p264" }
-        assertEquals(Locale("en", "GB"), kirsty.locale)
-        assertEquals(2, kirsty.speakerId)
-        assertEquals("p264", kirsty.speakerKey)
+        val ciara = voices.first { it.name == "en_GB-vctk-medium#p283" }
+        assertEquals(Locale("en", "IE"), ciara.locale)
+        assertEquals(8, ciara.speakerId)
+        assertEquals("p283", ciara.speakerKey)
 
         assertEquals(Locale("en", "AU"), voices.first { it.speakerKey == "p374" }.locale)
-        // Speakers the corpus gives no accent for stay under the model's language.
-        assertEquals(Locale("en", "GB"), voices.first { it.speakerKey == "p280" }.locale)
         assertEquals(
-            setOf("GB", "US", "IE", "CA", "ZA", "IN", "AU", "NZ"),
+            setOf("US", "IE", "CA", "ZA", "IN", "AU", "NZ"),
             voices.map { it.locale.country }.toSet()
         )
     }
@@ -121,9 +125,9 @@ class CuratedCatalogTest {
         // p374 (id 25) comes before p326 (id 71).
         assertEquals("en_GB-vctk-medium#p374", vctk.systemVoiceName("en-AU"))
         assertEquals("en_GB-vctk-medium#p374", vctk.systemVoiceName("en_au"))
-        assertEquals("en_GB-vctk-medium#p239", vctk.systemVoiceName(null))
-        assertEquals("en_GB-vctk-medium#p239", vctk.systemVoiceName("de-DE"))
-        assertEquals("en_GB-vctk-medium#p239", vctk.systemVoiceName("UK"))
+        assertEquals("en_GB-vctk-medium#p283", vctk.systemVoiceName(null))
+        assertEquals("en_GB-vctk-medium#p283", vctk.systemVoiceName("de-DE"))
+        assertEquals("en_GB-vctk-medium#p283", vctk.systemVoiceName("UK"))
         assertEquals("en_GB-semaine-medium#prudence",
             entry("en_GB-semaine-medium").systemVoiceName("en-GB"))
     }
@@ -167,9 +171,10 @@ class CuratedCatalogTest {
     fun `librivox reader names round-trip as system voice names`() {
         val au = entry("en_AU-librivox-medium")
         val voices = systemVoices("en_AU-librivox-medium")
-        assertEquals(10, voices.size)
+        assertEquals(6, voices.size)
         assertEquals("en_AU-librivox-medium#son_of_the_exiles", voices.first().name)
-        assertTrue(voices.any { it.name == "en_AU-librivox-medium#lucy_burgoyne_1950_2014" })
+        assertTrue(voices.any { it.name == "en_AU-librivox-medium#jane_bennett" })
+        assertFalse(voices.any { it.name == "en_AU-librivox-medium#lucy_burgoyne_1950_2014" })
         for (voice in voices) {
             assertEquals("en_AU-librivox-medium", SystemVoices.modelName(voice.name))
             assertEquals(voice.speakerKey, SystemVoices.speakerKey(voice.name))
@@ -185,21 +190,30 @@ class CuratedCatalogTest {
     @Test
     fun `recommended voices lead their language and packs are listed where they have voices`() {
         val british = VoiceGroups.voicesIn(entries, "en_GB").map { it.key }
-        assertEquals(
-            listOf("en_GB-miro-high", "en_GB-semaine-medium", "en_GB-vctk-medium"),
-            british.take(3)
-        )
-        assertEquals(british.drop(3), british.drop(3).sortedBy { entry(it).displayName })
+        assertEquals(listOf("en_GB-miro-high", "en_GB-semaine-medium"), british.take(2))
+        assertEquals(british.drop(2), british.drop(2).sortedBy { entry(it).displayName })
         assertFalse("Jenny is listed as Irish", "en_GB-jenny_dioco-medium" in british)
+        assertFalse("VCTK has no British voices left", "en_GB-vctk-medium" in british)
+        for (cut in listOf("en_GB-cori-high", "en_GB-northern_english_male-medium",
+            "en_GB-southern_english_male-medium")) {
+            assertFalse("$cut is no longer offered", entries.any { it.key == cut })
+        }
 
         assertEquals(
             listOf("en_GB-vctk-medium", "en_GB-jenny_dioco-medium"),
             VoiceGroups.voicesIn(entries, "en_IE").map { it.key }
         )
+        // The British Miro is also offered to Australia and New Zealand.
         assertEquals(
-            listOf("en_GB-vctk-medium", "en_AU-librivox-medium"),
+            listOf("en_GB-miro-high", "en_GB-vctk-medium", "en_AU-librivox-medium"),
             VoiceGroups.voicesIn(entries, "en_AU").map { it.key }
         )
+        assertEquals(
+            listOf("en_GB-miro-high", "en_GB-vctk-medium"),
+            VoiceGroups.voicesIn(entries, "en_NZ").map { it.key }
+        )
+        assertEquals(1.1, entry("en_GB-miro-high").speed!!, 0.0001)
+        assertEquals(1.1f, entry("en_US-miro-high").systemLabels().paceFactor(), 0.0001f)
         assertEquals(
             listOf("en_GB-vctk-medium"),
             VoiceGroups.voicesIn(entries, "English, various").map { it.key }
@@ -224,12 +238,12 @@ class CuratedCatalogTest {
         val vctk = entry("en_GB-vctk-medium")
         val lines = vctk.speakerLines("en_AU")
         assertEquals(9, lines.size)
-        assertTrue(lines[0].contains("(p374)"))
-        assertTrue(lines[1].contains("(p326)"))
-        assertTrue(lines[2].contains("(p239)"))
-        assertEquals("+ 101 more", lines.last())
+        assertTrue(lines[0].startsWith("Mitchell"))
+        assertTrue(lines[1].startsWith("Cooper"))
+        assertTrue(lines[2].startsWith("Ciara"))
+        assertEquals("+ 40 more", lines.last())
         // Outside a language: plain id order.
-        assertTrue(vctk.speakerLines()[0].contains("(p239)"))
+        assertTrue(vctk.speakerLines()[0].startsWith("Ciara"))
     }
 
     @Test
@@ -237,7 +251,7 @@ class CuratedCatalogTest {
         val results = VoiceListFilter.search(entries, "vctk")
         assertEquals(listOf("en_GB-vctk-medium"), results.map { it.key })
         // Found by the name of a voice inside it, too.
-        assertTrue("en_GB-vctk-medium" in VoiceListFilter.search(entries, "kirsty").map { it.key })
+        assertTrue("en_GB-vctk-medium" in VoiceListFilter.search(entries, "ciara").map { it.key })
         val english = VoiceListFilter.search(entries, "english").map { it.key }
         assertEquals(english.size, english.toSet().size)
     }

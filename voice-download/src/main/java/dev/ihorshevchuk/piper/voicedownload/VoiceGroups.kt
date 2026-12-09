@@ -40,6 +40,8 @@ object VoiceGroups {
                 entry.speakerLanguages[key]?.takeIf { it.isNotBlank() }
                     ?.let { groups.add(LanguageCodes.canonical(it)) }
             }
+        } else {
+            for (language in entry.alsoLanguages) groups.add(LanguageCodes.canonical(language))
         }
         return groups
     }

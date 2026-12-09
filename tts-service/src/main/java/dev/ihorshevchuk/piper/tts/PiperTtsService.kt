@@ -116,7 +116,8 @@ class PiperTtsService : TextToSpeechService() {
 
             // Speed mapping: the 17-point curve + 2.2x sibilant clamp,
             // never the naive 1/rate.
-            val lengthScale = SpeedCurve.lengthScaleForAndroidSpeechRate(request.speechRate)
+            // A voice with a pace correction is that much faster again.
+            val lengthScale = SpeedCurve.lengthScaleForAndroidSpeechRate(request.speechRate) / voice.pace
             Log.i(TAG, "synthesize ${text.length} chars voice=${voice.name} " +
                 "speechRate=${request.speechRate} lengthScale=$lengthScale")
 
@@ -141,6 +142,9 @@ class PiperTtsService : TextToSpeechService() {
                 val defaults = eng.defaultSynthesizeOptions()
                 val options = defaults.copy(
                     lengthScale = lengthScale,
+                    // The defaults are the model's own settings.
+                    noiseScale = defaults.noiseScale * voice.intonation,
+                    noiseWScale = defaults.noiseWScale * voice.rhythm,
                     // A pack speaker is its own system voice: same
                     // loaded model, its own speaker id.
                     speakerId = voice.speakerId ?: defaults.speakerId

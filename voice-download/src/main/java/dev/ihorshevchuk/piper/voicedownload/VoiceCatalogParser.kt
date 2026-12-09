@@ -147,6 +147,10 @@ object VoiceCatalogParser {
             speakerNames = stringMap(obj, "speaker_names"),
             gainDb = (obj.opt("gain_db") as? Number)?.toDouble(),
             speakerGains = numberMap(obj, "speaker_gains"),
+            speed = (obj.opt("speed") as? Number)?.toDouble(),
+            intonation = (obj.opt("intonation") as? Number)?.toDouble(),
+            rhythm = (obj.opt("rhythm") as? Number)?.toDouble(),
+            alsoLanguages = stringList(obj, "also_languages"),
             speakerDetails = stringMap(obj, "speaker_details"),
             speakerLanguages = stringMap(obj, "speaker_languages"),
             systemLanguage = string(obj, "system_language"),
@@ -160,6 +164,14 @@ object VoiceCatalogParser {
     /** A non-empty string field, or null (also when it is not a string). */
     private fun string(obj: JSONObject, name: String): String? =
         (obj.opt(name) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** An array field of non-empty strings; other values are skipped. */
+    private fun stringList(obj: JSONObject, name: String): List<String> {
+        val array = obj.optJSONArray(name) ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            (array.opt(index) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
 
     /** An object field of string values; other values are skipped. */
     private fun stringMap(obj: JSONObject, name: String): Map<String, String> {

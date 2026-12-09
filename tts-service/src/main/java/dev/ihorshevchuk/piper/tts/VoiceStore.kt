@@ -38,7 +38,12 @@ data class VoiceInfo(
      * Factor applied to this voice's samples so voices play at a similar
      * loudness, from the catalog's level for it (1 when it gives none).
      */
-    val gain: Float = 1f
+    val gain: Float = 1f,
+    /** How much faster than asked this voice speaks (catalog `speed`). */
+    val pace: Float = 1f,
+    /** Pitch and timing variability against the model's own (catalog `intonation`, `rhythm`). */
+    val intonation: Float = 1f,
+    val rhythm: Float = 1f
 )
 
 /**

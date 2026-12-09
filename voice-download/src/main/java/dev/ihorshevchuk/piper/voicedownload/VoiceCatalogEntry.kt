@@ -107,6 +107,16 @@ data class VoiceCatalogEntry(
     val gainDb: Double? = null,
     /** Level correction per speaker key (catalog field `speaker_gains`). */
     val speakerGains: Map<String, Double> = emptyMap(),
+    /** Pace correction (catalog field `speed`): 1.1 is 10% faster than asked. */
+    val speed: Double? = null,
+    /** Pitch and timing variability against the model's own: 1.15 a little more, 0.85 a little less. */
+    val intonation: Double? = null,
+    val rhythm: Double? = null,
+    /**
+     * Further languages (BCP 47) a one-voice model is listed under,
+     * beside its own (catalog field `also_languages`).
+     */
+    val alsoLanguages: List<String> = emptyList(),
     /** Extra description per speaker key (catalog field `speaker_details`). */
     val speakerDetails: Map<String, String> = emptyMap(),
     /** System language (BCP 47) per speaker key (catalog field `speaker_languages`). */
@@ -282,10 +292,16 @@ data class VoiceCatalogEntry(
                 speakerLanguages = speakerLanguages.filterKeys { it in speakers },
                 speakerOrder = speakerKeys,
                 gainDb = gainDb,
-                speakerGains = speakerGains.filterKeys { it in speakers }
+                speakerGains = speakerGains.filterKeys { it in speakers },
+                speed = speed,
+                intonation = intonation,
+                rhythm = rhythm
             )
         } else {
-            VoiceLabels(systemLanguage = systemLanguage, gainDb = gainDb)
+            VoiceLabels(
+                systemLanguage = systemLanguage, gainDb = gainDb, speed = speed,
+                intonation = intonation, rhythm = rhythm
+            )
         }
 
     /**
